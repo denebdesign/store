@@ -107,6 +107,11 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
 
   const pendingRequests = requests.filter((r) => r.status === 'pending');
   const historyRequests = requests.filter((r) => r.status !== 'pending');
+  const pendingPhoneCounts = pendingRequests.reduce<Record<string, number>>((acc, r) => {
+    const cleanPhone = (r.requesterPhone || '').replace(/[^0-9]/g, '');
+    if (cleanPhone) acc[cleanPhone] = (acc[cleanPhone] || 0) + 1;
+    return acc;
+  }, {});
 
   const handleApprove = async (req: AccessRequest) => {
     const isNew = isNewStoreRequest(req);
@@ -284,6 +289,8 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                 const targetStore = !isNew ? stores.find((s) => s.id === req.storeId) : undefined;
                 const currentCount = targetStore ? getStoreManagerIds(targetStore).length : 0;
                 const maxCount = targetStore?.maxManagers ?? DEFAULT_MAX_MANAGERS;
+                const cleanPhone = (req.requesterPhone || '').replace(/[^0-9]/g, '');
+                const isDupPhone = cleanPhone && (pendingPhoneCounts[cleanPhone] || 0) > 1;
 
                 return (
                   <div
@@ -308,6 +315,11 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                           <span className="text-[11px] font-bold px-2 py-0.5 rounded-full border bg-amber-100 text-amber-800 border-amber-200">
                             대기
                           </span>
+                          {isDupPhone && (
+                            <span className="text-[11px] font-bold px-2 py-0.5 rounded-full border bg-rose-50 text-rose-700 border-rose-200">
+                              동일 번호 중복
+                            </span>
+                          )}
                         </div>
                         <div className="text-xs text-stone-600 mt-1.5 flex items-center gap-2 flex-wrap">
                           <a
@@ -347,7 +359,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                         }`}
                       >
                         <Check className="w-4 h-4 shrink-0" />
-                        <span className="whitespace-nowrap">{isNew ? '새 농장 생성·승인' : '합류 승인'}</span>
+                        <span className="whitespace-nowrap">{isNew ? '승인 · 새 농장 자동생성' : '합류 승인'}</span>
                       </button>
                       <button
                         type="button"
@@ -549,7 +561,8 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                         <span className="font-mono text-stone-500">{req.requesterPhone}</span>
                       </div>
                       <div className="text-[11px] text-stone-500 mt-0.5 truncate">
-                        {req.storeName} · ID {req.kakaoUserId} ·{' '}
+                        {req.storeName} · ID {req.kakaoUserId}
+                        {req.createdStoreId ? ` · 농장ID ${req.createdStoreId}` : ''} ·{' '}
                         {new Date(req.updatedAt).toLocaleString('ko-KR')}
                       </div>
                     </div>

@@ -38,7 +38,7 @@ function buildIsolatedStoreDoc(params: {
     .replace(/[^a-z0-9가-힣]/g, '')
     .slice(0, 10);
   const randomSuffix = Math.random().toString(36).substring(2, 6);
-  const storeId = `store-${Date.now()}`;
+  const storeId = `store-${Date.now()}-${randomSuffix}`;
   const cleanOwnerId = normalizeKakaoId(params.ownerKakaoId);
 
   return {
@@ -775,12 +775,23 @@ export async function revokeManagerFromStoreInFirestore(
     });
   }
 
-  // Mark matching access request as revoked if present
-  const reqRef = doc(db, 'accessRequests', `${storeId}_${cleanTarget}`);
-  const reqDoc = await getDoc(reqRef);
-  if (reqDoc.exists()) {
-    const now = new Date().toISOString();
-    await updateDoc(reqRef, {
+  // Mark matching access request as revoked if present (both join_store and new_store owner requests)
+  const now = new Date().toISOString();
+  const joinReqRef = doc(db, 'accessRequests', `${storeId}_${cleanTarget}`);
+  const joinReqDoc = await getDoc(joinReqRef);
+  if (joinReqDoc.exists()) {
+    await updateDoc(joinReqRef, {
+      status: 'revoked',
+      resolvedByKakaoId: cleanRevoker,
+      resolvedAt: now,
+      updatedAt: now,
+    });
+  }
+
+  const newReqRef = doc(db, 'accessRequests', `new_${cleanTarget}`);
+  const newReqDoc = await getDoc(newReqRef);
+  if (newReqDoc.exists() && newReqDoc.data()?.createdStoreId === storeId) {
+    await updateDoc(newReqRef, {
       status: 'revoked',
       resolvedByKakaoId: cleanRevoker,
       resolvedAt: now,
