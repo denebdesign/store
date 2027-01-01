@@ -145,46 +145,30 @@ export const BossKakaoLoginView: React.FC<BossKakaoLoginViewProps> = ({
               <span>미인가 고객 접근 차단: 최초 로그인 시 보안코드 인증 필요</span>
             </div>
 
-            {/* Quick Demo Login Option */}
-            <div>
+            {/* Sample Preview Buttons (2-column compact row) */}
+            <div className={onGoCustomerOrder ? 'grid grid-cols-2 gap-2 pt-1' : 'grid grid-cols-1 gap-2 pt-1'}>
               <button
                 type="button"
                 onClick={() => onSuccess()}
-                className="w-full py-2 px-3 bg-stone-100 hover:bg-stone-200 active:scale-[0.99] text-stone-800 text-xs font-bold rounded-lg sm:rounded-xl transition text-center shadow-xs flex items-center justify-center gap-1.5"
+                className="py-2.5 px-3 bg-stone-50 hover:bg-stone-100 active:scale-[0.98] text-stone-800 rounded-xl border border-stone-200 transition flex flex-col items-center justify-center gap-1 touch-manipulation"
                 id="demo-login-bypass-btn"
               >
-                <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-                <span>[사장님용] 샘플 데이터로 관리자 체험하기</span>
+                <Store className="w-4 h-4 text-stone-700" />
+                <span className="text-xs font-bold leading-tight">사장님 샘플</span>
               </button>
-            </div>
 
-            {/* Customer Order Experience (고객 주문서 바로가기 및 체험 안내) */}
-            {onGoCustomerOrder && (
-              <div className="p-2.5 sm:p-3 bg-gradient-to-br from-orange-50/90 via-amber-50/50 to-stone-50 border border-orange-200/80 rounded-xl sm:rounded-2xl space-y-1.5 shadow-xs">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1.5">
-                    <span className="p-0.5 sm:p-1 bg-orange-500 text-white rounded-md text-xs font-bold flex items-center justify-center">
-                      <ShoppingBag className="w-3 h-3" />
-                    </span>
-                    <span className="font-extrabold text-[11px] sm:text-xs text-stone-900">소비자가 보게 되는 고객 주문서</span>
-                  </div>
-                  <span className="text-[10px] font-bold px-1.5 py-0.2 bg-orange-100 text-orange-700 rounded-full border border-orange-200">
-                    체험
-                  </span>
-                </div>
-
+              {onGoCustomerOrder && (
                 <button
                   type="button"
                   onClick={onGoCustomerOrder}
-                  className="w-full py-1.5 sm:py-2 px-3 bg-orange-600 hover:bg-orange-700 active:scale-[0.99] text-white text-xs font-black rounded-lg transition flex items-center justify-center gap-1.5 shadow-xs group"
+                  className="py-2.5 px-3 bg-orange-50/70 hover:bg-orange-100/80 active:scale-[0.98] text-orange-800 rounded-xl border border-orange-200/80 transition flex flex-col items-center justify-center gap-1 touch-manipulation"
                   id="go-customer-order-btn"
                 >
-                  <Smartphone className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-orange-200" />
-                  <span>고객 주문서 화면 둘러보기</span>
-                  <ArrowRight className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-orange-200 group-hover:translate-x-1 transition-transform ml-auto" />
+                  <ShoppingBag className="w-4 h-4 text-orange-600" />
+                  <span className="text-xs font-bold leading-tight">고객님 샘플</span>
                 </button>
-              </div>
-            )}
+              )}
+            </div>
 
             {/* Remember Login checkbox */}
             <div className="flex items-center justify-between px-1 text-xs text-stone-500 pt-0.5">

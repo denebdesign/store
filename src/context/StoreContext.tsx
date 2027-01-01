@@ -188,7 +188,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
       const pathname = window.location.pathname;
-      const savedView = localStorage.getItem('active_view_mode');
 
       // 1. Explicit view parameter in URL
       if (params.get('view') === 'boss' || params.get('mode') === 'boss') {
@@ -198,16 +197,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         params.get('view') === 'customer' ||
         params.get('mode') === 'order' ||
         pathname.includes('/order') ||
-        params.get('d')
+        params.get('d') ||
+        params.get('data')
       ) {
-        return 'customer';
-      }
-
-      // 2. Saved view preference
-      if (savedView === 'boss') {
-        return 'boss';
-      }
-      if (savedView === 'customer') {
         return 'customer';
       }
     }
@@ -316,25 +308,25 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           }).catch(console.error);
         }
 
-        // Determine view based on URL and saved mode:
+        // Determine view strictly from URL parameters (never trap root '/' in customer mode)
         if (
           viewParam === 'boss' ||
-          (savedView === 'boss' && viewParam !== 'customer' && !pathname.includes('/order'))
+          modeParam === 'boss'
         ) {
           setActiveView('boss');
           localStorage.setItem('active_view_mode', 'boss');
         } else if (
           viewParam === 'customer' ||
           modeParam === 'order' ||
-          pathname.includes('/order') ||
-          savedView === 'customer'
+          pathname.includes('/order')
         ) {
           setActiveView('customer');
-          localStorage.setItem('active_view_mode', 'customer');
+        } else if (savedView === 'boss') {
+          setActiveView('boss');
         }
       } else if (
         viewParam === 'boss' ||
-        (savedView === 'boss' && viewParam !== 'customer' && !pathname.includes('/order'))
+        modeParam === 'boss'
       ) {
         setActiveView('boss');
         localStorage.setItem('active_view_mode', 'boss');
@@ -344,7 +336,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         pathname.includes('/order')
       ) {
         setActiveView('customer');
-        localStorage.setItem('active_view_mode', 'customer');
+      } else {
+        setActiveView('boss');
       }
     };
 

@@ -13,9 +13,13 @@ import {
 
 interface BossDashboardViewProps {
   onLogout?: () => void;
+  onOpenCustomerPreview?: () => void;
 }
 
-export const BossDashboardView: React.FC<BossDashboardViewProps> = ({ onLogout }) => {
+export const BossDashboardView: React.FC<BossDashboardViewProps> = ({
+  onLogout,
+  onOpenCustomerPreview,
+}) => {
   const {
     stores,
     currentStore,
@@ -222,7 +226,7 @@ export const BossDashboardView: React.FC<BossDashboardViewProps> = ({ onLogout }
             {/* Right: Unified Utility Controls (Customer View, Settings, Logout) */}
             <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
               <button
-                onClick={() => setActiveView('customer')}
+                onClick={() => (onOpenCustomerPreview ? onOpenCustomerPreview() : setActiveView('customer'))}
                 className="h-8 sm:h-9 px-2.5 sm:px-3 bg-stone-800 hover:bg-stone-750 text-stone-200 hover:text-white border border-stone-700/80 text-xs font-bold rounded-xl transition flex items-center gap-1 active:scale-95"
                 id="boss-header-customer-view-btn"
                 title="손님이 보는 주문서 화면 열기"
@@ -758,7 +762,7 @@ export const BossDashboardView: React.FC<BossDashboardViewProps> = ({ onLogout }
         isOpen={isKakaoModalOpen}
         onClose={() => setIsKakaoModalOpen(false)}
         currentStore={currentStore}
-        onOpenCustomerOrder={() => setActiveView('customer')}
+        onOpenCustomerOrder={() => (onOpenCustomerPreview ? onOpenCustomerPreview() : setActiveView('customer'))}
       />
 
       {/* External Data Import Modal */}

@@ -9,14 +9,17 @@ import {
   MapPin, Phone, User, MessageSquare, Share2, Copy, Check, Clock, AlertTriangle, ChevronRight, Sparkles 
 } from 'lucide-react';
 
-export const CustomerOrderView: React.FC = () => {
+interface CustomerOrderViewProps {
+  onExitPreview?: () => void;
+}
+
+export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({ onExitPreview }) => {
   const {
     currentStore,
     createOrder,
     previousOrder,
     savePreviousOrderProfile,
     findPreviousOrderByPhone,
-    setActiveView,
   } = useStore();
 
   // Selected quantities for products in current store: { productId: quantity }
@@ -236,7 +239,21 @@ export const CustomerOrderView: React.FC = () => {
   // 13. "오늘 주문받기" OFF SCREEN
   if (!currentStore.isOrderActive) {
     return (
-      <div className="min-h-screen bg-white flex items-center justify-center p-4">
+      <div className="min-h-screen w-full bg-white flex flex-col items-center justify-center p-4 relative">
+        {onExitPreview && (
+          <div className="fixed top-0 inset-x-0 z-40 flex items-center justify-between px-4 py-2 bg-stone-900 text-white text-xs">
+            <span className="font-medium text-stone-300">고객 주문서 미리보기</span>
+            <button
+              type="button"
+              onClick={onExitPreview}
+              className="flex items-center gap-1 font-bold text-white hover:text-yellow-300 transition cursor-pointer"
+              id="exit-customer-preview-btn"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>메인으로 돌아가기</span>
+            </button>
+          </div>
+        )}
         <div className="w-full max-w-md bg-white rounded-3xl p-8 shadow-xl text-center border border-stone-200" id="order-closed-view">
           <div className="w-16 h-16 bg-stone-100 text-stone-600 rounded-full flex items-center justify-center mx-auto mb-4">
             <Clock className="w-8 h-8" />
@@ -277,6 +294,22 @@ export const CustomerOrderView: React.FC = () => {
       {/* Container simulating high-fidelity mobile Kakao browser / app screen */}
       <div className="w-full sm:max-w-md mx-auto bg-white min-h-screen shadow-none sm:shadow-lg flex flex-col relative overflow-x-hidden" id="customer-order-container">
         
+        {/* Preview-only return bar (hidden for real customer order links) */}
+        {onExitPreview && (
+          <div className="w-full px-4 py-2 bg-stone-900 text-white flex items-center justify-between text-xs shrink-0 z-40">
+            <span className="font-medium text-stone-300">고객 주문서 미리보기</span>
+            <button
+              type="button"
+              onClick={onExitPreview}
+              className="flex items-center gap-1 font-bold text-white hover:text-yellow-300 transition cursor-pointer"
+              id="exit-customer-preview-btn"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>메인으로 돌아가기</span>
+            </button>
+          </div>
+        )}
+
         {/* Top Header Bar */}
         <header className="w-full px-4 py-3 border-b border-stone-100 flex items-center justify-between sticky top-0 bg-white/95 backdrop-blur-xs z-30 shadow-xs">
           <div className="flex items-center gap-2 min-w-0">
@@ -749,23 +782,6 @@ export const CustomerOrderView: React.FC = () => {
             </div>
           </div>
         )}
-
-        {/* Footer info & discreet Boss portal link */}
-        <footer className="mt-auto pt-6 pb-4 px-4 text-center border-t border-stone-100 space-y-1.5 text-stone-400 text-xs">
-          <p className="font-medium text-stone-500">{currentStore.name} 직거래 주문 시스템</p>
-          <div className="flex items-center justify-center gap-3 text-[11px]">
-            <span>문의: {currentStore.ownerPhone}</span>
-            <span>·</span>
-            <button
-              type="button"
-              onClick={() => setActiveView('boss')}
-              className="text-stone-400 hover:text-stone-600 underline cursor-pointer"
-              id="switch-to-boss-footer-btn"
-            >
-              사장님 관리자
-            </button>
-          </div>
-        </footer>
       </div>
 
       {/* Address Search Modal */}

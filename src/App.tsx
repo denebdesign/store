@@ -32,6 +32,7 @@ function AppContent() {
   });
   const [isOnboardingOpen, setIsOnboardingOpen] = useState<boolean>(false);
   const [isInviteModalOpen, setIsInviteModalOpen] = useState<boolean>(false);
+  const [isCustomerPreview, setIsCustomerPreview] = useState<boolean>(false);
   const [pendingStore, setPendingStore] = useState<Store | null>(null);
   const [kakaoUser, setKakaoUser] = useState<KakaoUser | null>(() => {
     if (typeof window !== 'undefined') {
@@ -122,14 +123,27 @@ function AppContent() {
     setActiveView('boss');
   };
 
+  const isLegacyPreviewUrl =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('view') === 'customer';
+
+  const handleExitCustomerPreview = () => {
+    setIsCustomerPreview(false);
+    setActiveView('boss');
+  };
+
+  const showCustomerView = isCustomerPreview || activeView === 'customer';
+
   return (
     <div className="min-h-screen min-h-[100dvh] w-full max-w-full overflow-x-hidden bg-stone-100/60 flex flex-col font-sans">
       {/* Main View Area */}
       <div className="flex-1 w-full max-w-full flex flex-col items-center justify-center overflow-x-hidden">
-        {activeView === 'customer' ? (
+        {showCustomerView ? (
           <div className="flex-1 w-full max-w-full flex flex-col items-center justify-start overflow-x-hidden">
             {/* Customer Order Experience */}
-            <CustomerOrderView />
+            <CustomerOrderView
+              onExitPreview={isCustomerPreview || isLegacyPreviewUrl ? handleExitCustomerPreview : undefined}
+            />
           </div>
         ) : !isBossAuthenticated ? (
           <BossKakaoLoginView
@@ -138,11 +152,12 @@ function AppContent() {
               if (user) setKakaoUser(user);
               setIsOnboardingOpen(true);
             }}
-            onGoCustomerOrder={() => setActiveView('customer')}
+            onGoCustomerOrder={() => setIsCustomerPreview(true)}
           />
         ) : (
           <BossDashboardView 
-            onLogout={handleLogout} 
+            onLogout={handleLogout}
+            onOpenCustomerPreview={() => setIsCustomerPreview(true)}
           />
         )}
       </div>
