@@ -28,33 +28,41 @@ export const BossKakaoLoginView: React.FC<BossKakaoLoginViewProps> = ({
     initKakaoSDK();
   }, []);
 
-  const handleKakaoLogin = async () => {
-    setIsLoading(true);
+  const handleKakaoLogin = () => {
     setLoginError(null);
+    setShowDomainGuide(false);
+    setIsLoading(true);
 
-    try {
-      const result = await loginWithKakao();
-
-      if (result.success && result.user) {
+    // Call synchronously inside click handler so iOS Safari/Chrome allow popup
+    loginWithKakao()
+      .then((result) => {
+        if (result.success && result.user) {
+          setIsLoading(false);
+          onSuccess(result.user);
+        } else {
+          setIsLoading(false);
+          setLoginError(result.error || '카카오 로그인을 완료할 수 없습니다.');
+          setShowDomainGuide(true);
+        }
+      })
+      .catch((err: any) => {
         setIsLoading(false);
-        onSuccess(result.user);
-      } else {
-        setIsLoading(false);
-        setLoginError(result.error || '카카오 로그인을 완료할 수 없습니다.');
+        setLoginError(err?.message || '카카오 로그인 중 오류가 발생했습니다.');
         setShowDomainGuide(true);
-      }
-    } catch (err: any) {
-      setIsLoading(false);
-      setLoginError(err?.message || '카카오 로그인 중 오류가 발생했습니다.');
-      setShowDomainGuide(true);
-    }
+      });
   };
 
   const currentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
+  const uniqueDomains = Array.from(
+    new Set([
+      `https://${TARGET_CUSTOM_DOMAIN}`,
+      `https://${FIREBASE_HOSTING_DOMAIN}`,
+      ...(currentOrigin ? [currentOrigin] : []),
+    ])
+  );
 
   const handleCopyDomains = () => {
-    const domainList = `https://${TARGET_CUSTOM_DOMAIN}\nhttps://${FIREBASE_HOSTING_DOMAIN}\n${currentOrigin}`;
-    navigator.clipboard.writeText(domainList);
+    navigator.clipboard.writeText(uniqueDomains.join('\n'));
     setCopiedDomain(true);
     setTimeout(() => setCopiedDomain(false), 2000);
   };
@@ -186,21 +194,32 @@ export const BossKakaoLoginView: React.FC<BossKakaoLoginViewProps> = ({
             </div>
           </div>
 
-          {/* Domain Setup Assistant Guide (Shows if Kakao domain error occurs) */}
-          {showDomainGuide && (
-            <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-2xl space-y-2 text-xs text-amber-900 animate-in fade-in">
+          {/* Login Error & Domain Setup Assistant Guide */}
+          {(loginError || showDomainGuide) && (
+            <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-2xl space-y-2.5 text-xs text-amber-900 animate-in fade-in">
               <div className="flex items-center gap-1.5 font-black text-amber-800">
                 <AlertCircle className="w-4 h-4 shrink-0 text-amber-600" />
-                <span>카카오 디벨로퍼스 도메인 설정 안내</span>
+                <span>카카오 로그인 안내</span>
               </div>
-              <p className="text-[11px] text-amber-700 leading-relaxed">
-                카카오 로그인 팝업을 띄우려면 <b>카카오 디벨로퍼스</b> [내 애플리케이션] &gt; [플랫폼] &gt; <b>Web 사이트 도메인</b>에 아래 도메인을 등록해야 합니다.
+
+              {loginError && (
+                <div className="p-2.5 bg-red-50 border border-red-200 rounded-xl text-[11px] font-semibold text-red-700 leading-relaxed break-words">
+                  {loginError}
+                </div>
+              )}
+
+              <p className="text-[11px] text-amber-800 leading-relaxed">
+                <strong>아이폰(Chrome/Safari)</strong>에서는 브라우저 팝업 차단이 켜져 있으면 로그인 창이 막힐 수 있습니다. 계속 실패하면 아래 <b>카카오 디벨로퍼스</b> 설정도 확인해주세요.
+              </p>
+
+              <p className="text-[10.5px] text-amber-700 leading-relaxed">
+                [내 애플리케이션] &gt; [플랫폼] &gt; <b>Web 사이트 도메인</b> 등록 및 [카카오 로그인] <b>활성화 ON</b> 확인:
               </p>
 
               <div className="bg-white/80 p-2 rounded-xl border border-amber-200 font-mono text-[10px] space-y-1">
-                <div>• https://{TARGET_CUSTOM_DOMAIN}</div>
-                <div>• https://{FIREBASE_HOSTING_DOMAIN}</div>
-                {currentOrigin && <div>• {currentOrigin}</div>}
+                {uniqueDomains.map((domain) => (
+                  <div key={domain}>• {domain}</div>
+                ))}
               </div>
 
               <div className="flex items-center gap-2 pt-1">

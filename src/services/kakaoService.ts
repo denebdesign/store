@@ -25,37 +25,46 @@ export const initKakaoSDK = (): boolean => {
   return kakao.isInitialized();
 };
 
-export const loginWithKakao = async (): Promise<{ success: boolean; user?: KakaoUser; error?: string }> => {
+export const loginWithKakao = (): Promise<{ success: boolean; user?: KakaoUser; error?: string; errorCode?: string }> => {
   initKakaoSDK();
   const kakao = (window as any).Kakao;
 
   if (!kakao || !kakao.Auth || typeof kakao.Auth.login !== 'function') {
-    return {
+    return Promise.resolve({
       success: false,
       error: '카카오 SDK 인증 모듈 로딩 중입니다. 잠시 후 다시 시도해주세요.',
-    };
+      errorCode: 'sdk_not_ready',
+    });
   }
 
   return new Promise((resolve) => {
-    // Safety timer in case popup is blocked
+    let settled = false;
+    const done = (payload: { success: boolean; user?: KakaoUser; error?: string; errorCode?: string }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(payload);
+    };
+
+    // Generous safety timer (120s) so mobile users switching to KakaoTalk or typing credentials aren't cut off
     const timer = setTimeout(() => {
-      resolve({
+      done({
         success: false,
-        error: '팝업이 브라우저에 의해 차단되었거나 닫혔습니다. 브라우저 주소창의 팝업 차단을 해제하거나 새 탭에서 열어주세요.',
+        errorCode: 'timeout',
+        error: '로그인 응답 시간이 초과되었습니다. 팝업 차단이 켜져 있거나 로그인 창이 닫혔을 수 있습니다. 브라우저 설정에서 팝업 허용 후 다시 시도해주세요.',
       });
-    }, 15000);
+    }, 120000);
 
     try {
       kakao.Auth.login({
         persistAccessToken: true,
-        success: (authObj: any) => {
-          clearTimeout(timer);
+        success: () => {
           kakao.API.request({
             url: '/v2/user/me',
             success: (res: any) => {
               const kakaoAccount = res.kakao_account || {};
               const profile = kakaoAccount.profile || {};
-              resolve({
+              done({
                 success: true,
                 user: {
                   id: String(res.id),
@@ -65,8 +74,9 @@ export const loginWithKakao = async (): Promise<{ success: boolean; user?: Kakao
                 },
               });
             },
-            fail: () => {
-              resolve({
+            fail: (apiErr: any) => {
+              console.warn('[Kakao] /v2/user/me fail:', apiErr);
+              done({
                 success: true,
                 user: {
                   id: 'kakao_' + Date.now(),
@@ -77,17 +87,21 @@ export const loginWithKakao = async (): Promise<{ success: boolean; user?: Kakao
           });
         },
         fail: (err: any) => {
-          clearTimeout(timer);
-          resolve({
+          const code = err?.error || err?.code || '';
+          const desc = err?.error_description || err?.msg || '';
+          done({
             success: false,
-            error: err?.error_description || err?.msg || '로그인 취소 또는 오류',
+            errorCode: String(code || 'auth_fail'),
+            error: code || desc
+              ? `카카오 로그인 실패 (${[code, desc].filter(Boolean).join(': ')})`
+              : '카카오 로그인이 취소되었거나 실패했습니다.',
           });
         },
       });
     } catch (err: any) {
-      clearTimeout(timer);
-      resolve({
+      done({
         success: false,
+        errorCode: 'exception',
         error: err?.message || '카카오 로그인 창을 열 수 없습니다.',
       });
     }
