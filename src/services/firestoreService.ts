@@ -376,21 +376,19 @@ export async function addManagerToStoreInFirestore(storeId: string, kakaoUserId:
     }
 
     const data = storeDoc.data() as Store;
-    const ownerId = data.ownerKakaoId != null ? String(data.ownerKakaoId).trim() : '';
-    const existingNormalized = Array.isArray(data.managerKakaoIds)
-      ? data.managerKakaoIds.map((id) => String(id).trim()).filter(Boolean)
-      : [];
-    const managerUpdates = ownerId && !existingNormalized.includes(ownerId)
-      ? [ownerId, cleanId]
-      : [cleanId];
+    const ownerId = normalizeKakaoId(data.ownerKakaoId);
+    const existingIds = getStoreManagerIds(data);
+    if (!existingIds.includes(cleanId)) {
+      existingIds.push(cleanId);
+    }
 
     await updateDoc(storeRef, {
-      managerKakaoIds: arrayUnion(...managerUpdates),
+      managerKakaoIds: existingIds,
       ...(ownerId ? {} : { ownerKakaoId: cleanId }),
       ...(nickname && !data.ownerKakaoNickname ? { ownerKakaoNickname: nickname } : {}),
     });
 
-    // Dual persist authorized store ID on the user's own document so future logins recognize them immediately
+    // Mirror authorized store ID on the user's own document (for reference only; stores doc is authoritative)
     const userRef = doc(db, 'users', cleanId);
     await setDoc(
       userRef,
@@ -407,6 +405,32 @@ export async function addManagerToStoreInFirestore(storeId: string, kakaoUserId:
   } catch (error) {
     console.error(`[Firestore] Error adding manager to store ${storeId}:`, error);
     throw error;
+  }
+}
+
+/**
+ * Syncs users/{kakaoUserId}.storeIds strictly to match authoritative stores/{id} docs.
+ * Never grants access or mutates stores/{id}.managerKakaoIds.
+ */
+export async function syncUserStoreIdsMirrorInFirestore(
+  kakaoUserId: string,
+  authorizedStoreIds: string[]
+): Promise<void> {
+  const cleanId = normalizeKakaoId(kakaoUserId);
+  if (!cleanId || cleanId.startsWith('kakao_')) return;
+  try {
+    const userRef = doc(db, 'users', cleanId);
+    await setDoc(
+      userRef,
+      {
+        id: cleanId,
+        storeIds: Array.from(new Set(authorizedStoreIds.map((id) => String(id).trim()).filter(Boolean))),
+        lastLoginAt: new Date().toISOString(),
+      },
+      { merge: true }
+    );
+  } catch (error) {
+    console.error(`[Firestore] Error syncing user storeIds mirror for ${cleanId}:`, error);
   }
 }
 
@@ -596,20 +620,25 @@ export async function revokeManagerFromStoreInFirestore(
     throw new Error('대표 사장님 계정은 운영자만 해제할 수 있습니다.');
   }
 
+  // Rewrite normalized array so both string and numeric duplicates of targetId are guaranteed removed
+  const remainingManagerIds = getStoreManagerIds(store).filter((id) => id !== cleanTarget);
   const storeUpdates: Record<string, any> = {
-    managerKakaoIds: arrayRemove(cleanTarget),
+    managerKakaoIds: remainingManagerIds,
   };
   if (ownerId === cleanTarget) {
     storeUpdates.ownerKakaoId = '';
   }
   await updateDoc(storeRef, storeUpdates);
 
-  // Remove storeId from user profile
+  // Remove storeId from user profile (handle cleanly by rewriting filtered array)
   const userRef = doc(db, 'users', cleanTarget);
   const userDoc = await getDoc(userRef);
   if (userDoc.exists()) {
+    const existingStoreIds = Array.isArray(userDoc.data()?.storeIds)
+      ? userDoc.data()!.storeIds.map((id: any) => String(id).trim()).filter((id: string) => id && id !== storeId)
+      : [];
     await updateDoc(userRef, {
-      storeIds: arrayRemove(storeId),
+      storeIds: existingStoreIds,
     });
   }
 

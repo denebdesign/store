@@ -61,16 +61,15 @@ export const BossDashboardView: React.FC<BossDashboardViewProps> = ({
   const myKakaoId = normalizeKakaoId(kakaoUser?.id);
   const accessibleStores = useMemo(() => {
     if (isSuperAdmin(myKakaoId)) return stores;
-    if (!myKakaoId) return [currentStore];
-    const owned = stores.filter((s) => {
+    if (!myKakaoId) return [];
+    return stores.filter((s) => {
       const ownerId = normalizeKakaoId(s.ownerKakaoId);
       const managers = Array.isArray(s.managerKakaoIds)
         ? s.managerKakaoIds.map((id) => normalizeKakaoId(id))
         : [];
       return ownerId === myKakaoId || managers.includes(myKakaoId);
     });
-    return owned.length > 0 ? owned : [currentStore];
-  }, [stores, myKakaoId, currentStore]);
+  }, [stores, myKakaoId]);
 
   // Date Filter: 'all' | 'today' | 'yesterday' | 'week' | specific 'YYYY-MM-DD'
   const [dateFilter, setDateFilter] = useState<'all' | 'today' | 'yesterday' | 'week' | string>('today');

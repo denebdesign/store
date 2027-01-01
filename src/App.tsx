@@ -17,13 +17,17 @@ import { isSuperAdmin, normalizeKakaoId } from './constants/admin';
 import {
   saveUserProfileToFirestore,
   getAllStoresFromFirestore,
-  getUserProfileFromFirestore,
   getUserAccessRequestsFromFirestore,
-  addManagerToStoreInFirestore,
+  syncUserStoreIdsMirrorInFirestore,
 } from './services/firestoreService';
 import { AccessRequest, Store } from './types';
 
-function isUserAuthorizedForStore(store: Store, kakaoId: string, authorizedStoreIds: string[]): boolean {
+/**
+ * Authoritative authorization check.
+ * Source of truth is strictly stores/{id}.ownerKakaoId and stores/{id}.managerKakaoIds.
+ * Never trusts stale users/{id}.storeIds cache so revoked access can never resurrect.
+ */
+function isUserAuthorizedForStore(store: Store, kakaoId: string): boolean {
   const cleanId = normalizeKakaoId(kakaoId);
   if (!cleanId) return false;
   if (isSuperAdmin(cleanId)) return true;
@@ -31,7 +35,7 @@ function isUserAuthorizedForStore(store: Store, kakaoId: string, authorizedStore
   const managerIds = Array.isArray(store.managerKakaoIds)
     ? store.managerKakaoIds.map((id) => normalizeKakaoId(id)).filter(Boolean)
     : [];
-  return ownerId === cleanId || managerIds.includes(cleanId) || authorizedStoreIds.includes(store.id);
+  return ownerId === cleanId || managerIds.includes(cleanId);
 }
 
 function readSavedKakaoUser(): KakaoUser | null {
@@ -81,6 +85,13 @@ function AppContent() {
     if (typeof window === 'undefined') return false;
     return window.location.pathname.startsWith('/admin');
   });
+  const [isSessionVerified, setIsSessionVerified] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const savedUser = readSavedKakaoUser();
+    const hasSession = localStorage.getItem('boss_auth_session') === 'true';
+    // Unauthenticated visitors don't need session verification; authenticated sessions must verify with Firestore FIRST
+    return !(savedUser && hasSession);
+  });
   const [pendingStore, setPendingStore] = useState<Store | null>(null);
   const [existingRequest, setExistingRequest] = useState<AccessRequest | null>(null);
 
@@ -88,73 +99,81 @@ function AppContent() {
     async (user: KakaoUser, preferredStoreId?: string) => {
       const cleanUserId = normalizeKakaoId(user.id);
       if (!cleanUserId || cleanUserId.startsWith('kakao_')) {
-        return { authorized: false as const, remoteStores: stores, matchedRequest: null as AccessRequest | null };
+        return {
+          authorized: false as const,
+          targetStore: null as Store | null,
+          remoteStores: [] as Store[],
+          matchedRequest: null as AccessRequest | null,
+        };
       }
 
-      const [remoteStores, userProfile, userRequests] = await Promise.all([
+      const [remoteStores, userRequests] = await Promise.all([
         getAllStoresFromFirestore(),
-        getUserProfileFromFirestore(cleanUserId),
         getUserAccessRequestsFromFirestore(cleanUserId),
       ]);
 
       saveUserProfileToFirestore({ ...user, id: cleanUserId }).catch(console.error);
 
-      const mergedStores = remoteStores.length > 0 ? remoteStores : stores;
-      const remoteStoreIds = Array.isArray(userProfile?.storeIds)
-        ? userProfile!.storeIds!.map((id) => String(id).trim()).filter(Boolean)
-        : [];
-
-      const storeToCheck =
-        (preferredStoreId ? mergedStores.find((s) => s.id === preferredStoreId) : undefined) ||
-        (currentStore?.id ? mergedStores.find((s) => s.id === currentStore.id) : undefined) ||
-        currentStore ||
-        mergedStores[0];
+      if (remoteStores.length === 0) {
+        return {
+          authorized: false as const,
+          targetStore: null as Store | null,
+          remoteStores: [] as Store[],
+          matchedRequest: userRequests[0] || null,
+        };
+      }
 
       // Super admin (5080914486) is always authorized
       if (isSuperAdmin(cleanUserId)) {
+        const preferred =
+          (preferredStoreId ? remoteStores.find((s) => s.id === preferredStoreId) : undefined) ||
+          remoteStores[0] ||
+          null;
         return {
           authorized: true as const,
-          targetStore: storeToCheck || null,
-          remoteStores: mergedStores,
+          targetStore: preferred,
+          remoteStores,
           matchedRequest: null,
         };
       }
 
-      const authorizedInCurrent =
-        storeToCheck && isUserAuthorizedForStore(storeToCheck, cleanUserId, remoteStoreIds);
-      const anyAuthorizedStore = mergedStores.find((s) =>
-        isUserAuthorizedForStore(s, cleanUserId, remoteStoreIds)
-      );
+      // Authoritative list of stores where THIS Kakao ID is explicitly owner or approved manager
+      const authorizedStores = remoteStores.filter((s) => isUserAuthorizedForStore(s, cleanUserId));
 
-      if (authorizedInCurrent && storeToCheck) {
-        const managerList = Array.isArray(storeToCheck.managerKakaoIds)
-          ? storeToCheck.managerKakaoIds.map((id) => normalizeKakaoId(id))
-          : [];
-        if (!managerList.includes(cleanUserId) || !remoteStoreIds.includes(storeToCheck.id)) {
-          addManagerToStoreInFirestore(storeToCheck.id, cleanUserId, user.nickname).catch(console.error);
-        }
+      // Keep users/{id}.storeIds mirror strictly aligned (never mutates stores/{id}.managerKakaoIds!)
+      syncUserStoreIdsMirrorInFirestore(
+        cleanUserId,
+        authorizedStores.map((s) => s.id)
+      ).catch(console.error);
+
+      if (authorizedStores.length > 0) {
+        // Prefer explicitly requested URL/selected store IF authorized; else pick most recently approved store
+        const preferredAuth = preferredStoreId
+          ? authorizedStores.find((s) => s.id === preferredStoreId)
+          : undefined;
+        const latestApprovedReq = userRequests.find(
+          (r) => r.status === 'approved' && authorizedStores.some((s) => s.id === r.storeId)
+        );
+        const latestApprovedStore = latestApprovedReq
+          ? authorizedStores.find((s) => s.id === latestApprovedReq.storeId)
+          : undefined;
+
+        const targetStore = preferredAuth || latestApprovedStore || authorizedStores[0];
+
         return {
           authorized: true as const,
-          targetStore: storeToCheck,
-          remoteStores: mergedStores,
+          targetStore,
+          remoteStores,
           matchedRequest: null,
         };
       }
 
-      if (anyAuthorizedStore) {
-        const managerList = Array.isArray(anyAuthorizedStore.managerKakaoIds)
-          ? anyAuthorizedStore.managerKakaoIds.map((id) => normalizeKakaoId(id))
-          : [];
-        if (!managerList.includes(cleanUserId) || !remoteStoreIds.includes(anyAuthorizedStore.id)) {
-          addManagerToStoreInFirestore(anyAuthorizedStore.id, cleanUserId, user.nickname).catch(console.error);
-        }
-        return {
-          authorized: true as const,
-          targetStore: anyAuthorizedStore,
-          remoteStores: mergedStores,
-          matchedRequest: null,
-        };
-      }
+      // Not authorized for any store — pick store matching URL or latest request for the approval modal
+      const storeToCheck =
+        (preferredStoreId ? remoteStores.find((s) => s.id === preferredStoreId) : undefined) ||
+        (userRequests[0] ? remoteStores.find((s) => s.id === userRequests[0].storeId) : undefined) ||
+        remoteStores[0] ||
+        null;
 
       const matchedRequest =
         (storeToCheck ? userRequests.find((r) => r.storeId === storeToCheck.id) : undefined) ||
@@ -163,22 +182,31 @@ function AppContent() {
 
       return {
         authorized: false as const,
-        targetStore: storeToCheck || null,
-        remoteStores: mergedStores,
+        targetStore: storeToCheck,
+        remoteStores,
         matchedRequest,
       };
     },
-    [currentStore, stores]
+    []
   );
 
-  // Re-verify persisted session against Firestore on mount (catches revoked accounts immediately)
+  // Re-verify persisted session against Firestore on mount BEFORE showing any dashboard
   useEffect(() => {
-    if (!isBossAuthenticated || !kakaoUser) return;
+    if (!isBossAuthenticated || !kakaoUser) {
+      setIsSessionVerified(true);
+      return;
+    }
     let cancelled = false;
-    verifyAuthorizationFromServer(kakaoUser, currentStore?.id)
+    const urlParams = new URLSearchParams(window.location.search);
+    const urlStoreId = urlParams.get('id') || urlParams.get('storeId') || undefined;
+
+    verifyAuthorizationFromServer(kakaoUser, urlStoreId)
       .then((res) => {
         if (cancelled) return;
-        if (!res.authorized && !isSuperAdmin(kakaoUser.id)) {
+        if (res.authorized && res.targetStore) {
+          // CRITICAL: Always lock currentStoreId to the verified store (never leave stale stores[0]!)
+          setCurrentStoreId(res.targetStore.id);
+        } else if (!isSuperAdmin(kakaoUser.id)) {
           setIsBossAuthenticated(false);
           localStorage.removeItem('boss_auth_session');
           setPendingStore(res.targetStore || null);
@@ -186,7 +214,18 @@ function AppContent() {
           setIsAccessModalOpen(true);
         }
       })
-      .catch(console.error);
+      .catch((err) => {
+        console.error('[Auth] Session verify error:', err);
+        if (!cancelled && !isSuperAdmin(kakaoUser.id)) {
+          setIsBossAuthenticated(false);
+          localStorage.removeItem('boss_auth_session');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsSessionVerified(true);
+        }
+      });
     return () => {
       cancelled = true;
     };
@@ -209,17 +248,19 @@ function AppContent() {
       console.error(e);
     }
 
-    const res = await verifyAuthorizationFromServer(normalizedUser, currentStore?.id);
+    const urlParams = new URLSearchParams(window.location.search);
+    const urlStoreId = urlParams.get('id') || urlParams.get('storeId') || undefined;
+    const res = await verifyAuthorizationFromServer(normalizedUser, urlStoreId);
 
-    if (res.authorized) {
-      if (res.targetStore) {
-        setCurrentStoreId(res.targetStore.id);
-      }
+    if (res.authorized && res.targetStore) {
+      setCurrentStoreId(res.targetStore.id);
+      setIsSessionVerified(true);
       setExistingRequest(null);
       setIsAccessModalOpen(false);
       setIsBossAuthenticated(true);
       localStorage.setItem('boss_auth_session', 'true');
     } else {
+      setIsSessionVerified(true);
       setIsBossAuthenticated(false);
       localStorage.removeItem('boss_auth_session');
       setPendingStore(res.targetStore || null);
@@ -230,11 +271,10 @@ function AppContent() {
 
   const handleRefreshApprovalStatus = async () => {
     if (!kakaoUser) return;
-    const res = await verifyAuthorizationFromServer(kakaoUser, pendingStore?.id || currentStore?.id);
-    if (res.authorized) {
-      if (res.targetStore) {
-        setCurrentStoreId(res.targetStore.id);
-      }
+    const res = await verifyAuthorizationFromServer(kakaoUser, pendingStore?.id);
+    if (res.authorized && res.targetStore) {
+      setCurrentStoreId(res.targetStore.id);
+      setIsSessionVerified(true);
       setExistingRequest(null);
       setIsAccessModalOpen(false);
       setIsBossAuthenticated(true);
@@ -269,10 +309,44 @@ function AppContent() {
     localStorage.removeItem('boss_kakao_user');
     localStorage.removeItem('jangter_orders_v3');
     setActiveView('boss');
-    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/admin')) {
+    if (typeof window !== 'undefined') {
+      // Clear ?id= too so the next user logging in on this browser never inherits the previous store
       window.history.replaceState({}, '', '/');
     }
   };
+
+  // Real-time guard: if currentStore is ever unauthorized after verification (e.g. live revocation or manual ?id= edit),
+  // immediately switch to an authorized store or drop session back to approval modal.
+  useEffect(() => {
+    if (!isBossAuthenticated || !isSessionVerified || !kakaoUser) return;
+    if (isSuperAdmin(kakaoUser.id)) return;
+    if (currentStore && isUserAuthorizedForStore(currentStore, kakaoUser.id)) return;
+
+    const fallbackAuthorized = stores.find((s) => isUserAuthorizedForStore(s, kakaoUser.id));
+    if (fallbackAuthorized) {
+      setCurrentStoreId(fallbackAuthorized.id);
+      return;
+    }
+
+    let cancelled = false;
+    verifyAuthorizationFromServer(kakaoUser)
+      .then((res) => {
+        if (cancelled) return;
+        if (res.authorized && res.targetStore) {
+          setCurrentStoreId(res.targetStore.id);
+        } else {
+          setIsBossAuthenticated(false);
+          localStorage.removeItem('boss_auth_session');
+          setPendingStore(res.targetStore || null);
+          setExistingRequest(res.matchedRequest);
+          setIsAccessModalOpen(true);
+        }
+      })
+      .catch(console.error);
+    return () => {
+      cancelled = true;
+    };
+  }, [isBossAuthenticated, isSessionVerified, kakaoUser, currentStore, stores, setCurrentStoreId, verifyAuthorizationFromServer]);
 
   const handleExitCustomerPreview = () => {
     setIsCustomerPreview(false);
@@ -319,8 +393,15 @@ function AppContent() {
             onGoCustomerOrder={() => setIsCustomerPreview(true)}
             onOpenDemo={() => setIsDemoMode(true)}
           />
+        ) : !isSessionVerified || !kakaoUser || !isUserAuthorizedForStore(currentStore, kakaoUser.id) ? (
+          <div className="min-h-screen w-full flex flex-col items-center justify-center bg-stone-100 p-6 text-center space-y-3">
+            <div className="w-8 h-8 border-2 border-stone-300 border-t-stone-900 rounded-full animate-spin" />
+            <p className="text-sm font-bold text-stone-800">내 농장 권한을 확인하고 있습니다...</p>
+            <p className="text-xs text-stone-500">승인된 농장 정보만 안전하게 불러옵니다.</p>
+          </div>
         ) : (
           <BossDashboardView
+            key={currentStore.id}
             onLogout={handleLogout}
             onOpenCustomerPreview={() => setIsCustomerPreview(true)}
             kakaoUser={kakaoUser}
