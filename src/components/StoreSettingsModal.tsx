@@ -76,6 +76,30 @@ export const StoreSettingsModal: React.FC<StoreSettingsModalProps> = ({
   const [editDesc, setEditDesc] = useState('');
   const [editIsAvailable, setEditIsAvailable] = useState(true);
 
+  // Always re-sync form fields when switching stores or reopening modal
+  useEffect(() => {
+    setStoreName(currentStore.name);
+    setIntro(currentStore.intro);
+    setNotice(currentStore.notice || '');
+    setBankName(currentStore.bankName);
+    setBankAccount(currentStore.bankAccount);
+    setBankHolder(currentStore.bankHolder);
+    setOwnerPhone(currentStore.ownerPhone);
+    setEditingProdId(null);
+    setShowAddForm(false);
+    setFeedbackMsg(null);
+  }, [
+    isOpen,
+    currentStore.id,
+    currentStore.name,
+    currentStore.intro,
+    currentStore.notice,
+    currentStore.bankName,
+    currentStore.bankAccount,
+    currentStore.bankHolder,
+    currentStore.ownerPhone,
+  ]);
+
   if (!isOpen) return null;
 
   const showToast = (msg: string) => {

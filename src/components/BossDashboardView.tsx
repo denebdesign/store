@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useStore } from '../context/StoreContext';
 import { Order, OrderStatus } from '../types';
 import { OrderDetailModal } from './OrderDetailModal';
@@ -11,7 +11,7 @@ import {
   Package, ChevronRight, CheckCircle2, AlertCircle, Phone, ArrowUpRight, Filter, Calendar, LogOut, Upload, Plus, ChevronDown, Trash2, Smartphone, ShieldCheck
 } from 'lucide-react';
 import { KakaoUser } from '../services/kakaoService';
-import { isSuperAdmin } from '../constants/admin';
+import { isSuperAdmin, normalizeKakaoId } from '../constants/admin';
 
 interface BossDashboardViewProps {
   onLogout?: () => void;
@@ -51,11 +51,26 @@ export const BossDashboardView: React.FC<BossDashboardViewProps> = ({
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [isNewStoreModalOpen, setIsNewStoreModalOpen] = useState(false);
 
-  // Active selected order resolved directly from latest orders state
+  // Active selected order resolved strictly from current store orders
   const selectedOrder = useMemo(() => {
     if (!selectedOrderId) return null;
-    return orders.find((o) => o.id === selectedOrderId) || null;
-  }, [orders, selectedOrderId]);
+    return currentStoreOrders.find((o) => o.id === selectedOrderId) || null;
+  }, [currentStoreOrders, selectedOrderId]);
+
+  // Accessible stores strictly filtered to current user (super-admin sees all)
+  const myKakaoId = normalizeKakaoId(kakaoUser?.id);
+  const accessibleStores = useMemo(() => {
+    if (isSuperAdmin(myKakaoId)) return stores;
+    if (!myKakaoId) return [currentStore];
+    const owned = stores.filter((s) => {
+      const ownerId = normalizeKakaoId(s.ownerKakaoId);
+      const managers = Array.isArray(s.managerKakaoIds)
+        ? s.managerKakaoIds.map((id) => normalizeKakaoId(id))
+        : [];
+      return ownerId === myKakaoId || managers.includes(myKakaoId);
+    });
+    return owned.length > 0 ? owned : [currentStore];
+  }, [stores, myKakaoId, currentStore]);
 
   // Date Filter: 'all' | 'today' | 'yesterday' | 'week' | specific 'YYYY-MM-DD'
   const [dateFilter, setDateFilter] = useState<'all' | 'today' | 'yesterday' | 'week' | string>('today');
@@ -64,6 +79,14 @@ export const BossDashboardView: React.FC<BossDashboardViewProps> = ({
   const [searchKeyword, setSearchKeyword] = useState('');
   const [editingDeadline, setEditingDeadline] = useState(false);
   const [tempDeadline, setTempDeadline] = useState(currentStore.orderDeadline);
+
+  useEffect(() => {
+    setSelectedOrderId(null);
+    setIsDetailModalOpen(false);
+    setEditingDeadline(false);
+    setTempDeadline(currentStore.orderDeadline);
+    setSearchKeyword('');
+  }, [currentStore.id, currentStore.orderDeadline]);
 
   // Helper to format date into YYYY-MM-DD in local time
   const getLocalDateKey = (isoString: string) => {
@@ -194,7 +217,7 @@ export const BossDashboardView: React.FC<BossDashboardViewProps> = ({
             <div className="flex items-center gap-2 min-w-0">
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  {stores.length > 1 ? (
+                  {accessibleStores.length > 1 ? (
                     <select
                       value={currentStore.id}
                       onChange={(e) => {
@@ -206,7 +229,7 @@ export const BossDashboardView: React.FC<BossDashboardViewProps> = ({
                       }}
                       className="bg-stone-800 hover:bg-stone-750 border border-stone-700 text-white text-xs sm:text-sm font-black rounded-lg px-2.5 py-1 focus:ring-1 focus:ring-orange-500 cursor-pointer max-w-[160px] sm:max-w-none truncate"
                     >
-                      {stores.map((s) => (
+                      {accessibleStores.map((s) => (
                         <option key={s.id} value={s.id}>
                           {s.shortName || s.name}
                         </option>
@@ -742,6 +765,7 @@ export const BossDashboardView: React.FC<BossDashboardViewProps> = ({
 
       {/* Store Settings Modal */}
       <StoreSettingsModal
+        key={currentStore.id}
         isOpen={isSettingsModalOpen}
         onClose={() => setIsSettingsModalOpen(false)}
         currentStore={currentStore}
@@ -754,6 +778,7 @@ export const BossDashboardView: React.FC<BossDashboardViewProps> = ({
 
       {/* Kakao Share Modal */}
       <KakaoShareModal
+        key={`share-${currentStore.id}`}
         isOpen={isKakaoModalOpen}
         onClose={() => setIsKakaoModalOpen(false)}
         currentStore={currentStore}
@@ -762,6 +787,7 @@ export const BossDashboardView: React.FC<BossDashboardViewProps> = ({
 
       {/* External Data Import Modal */}
       <DataImportModal
+        key={`import-${currentStore.id}`}
         isOpen={isImportModalOpen}
         onClose={() => setIsImportModalOpen(false)}
       />
@@ -770,7 +796,7 @@ export const BossDashboardView: React.FC<BossDashboardViewProps> = ({
       <NewStoreOnboardingModal
         isOpen={isNewStoreModalOpen}
         onClose={() => setIsNewStoreModalOpen(false)}
-        kakaoUser={null}
+        kakaoUser={kakaoUser || null}
         onComplete={(newStoreId) => {
           setIsNewStoreModalOpen(false);
           setCurrentStoreId(newStoreId);

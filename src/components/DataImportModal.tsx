@@ -15,7 +15,7 @@ interface DataImportModalProps {
 const CUSTOM_PRODUCT_VALUE = '__custom__';
 
 export const DataImportModal: React.FC<DataImportModalProps> = ({ isOpen, onClose }) => {
-  const { currentStore, importOrders, orders } = useStore();
+  const { currentStore, importOrders, currentStoreOrders } = useStore();
   const [activeTab, setActiveTab] = useState<'text' | 'csv'>('text');
 
   // Text parser state
@@ -56,7 +56,7 @@ export const DataImportModal: React.FC<DataImportModalProps> = ({ isOpen, onClos
     }
 
     try {
-      const extracted = parseKoreanOrderText(text, orders, storeProducts);
+      const extracted = parseKoreanOrderText(text, currentStoreOrders, storeProducts);
       setEditableOrder(extracted);
       setSelectedProductId(extracted.productId || '');
     } catch (err) {
@@ -123,7 +123,7 @@ export const DataImportModal: React.FC<DataImportModalProps> = ({ isOpen, onClos
       unit: '박스',
     };
 
-    const nextNumber = orders.length > 0 ? Math.max(...orders.map((o) => o.orderNumber)) + 1 : 1001;
+    const nextNumber = currentStoreOrders.length > 0 ? Math.max(...currentStoreOrders.map((o) => o.orderNumber)) + 1 : 1001;
 
     const sampleOrders: Order[] = [
       {
@@ -243,7 +243,7 @@ export const DataImportModal: React.FC<DataImportModalProps> = ({ isOpen, onClos
       }
     }
 
-    const nextNumber = orders.length > 0 ? Math.max(...orders.map((o) => o.orderNumber)) + 1 : 1001;
+    const nextNumber = currentStoreOrders.length > 0 ? Math.max(...currentStoreOrders.map((o) => o.orderNumber)) + 1 : 1001;
     const quantity = Math.max(1, editableOrder.quantity);
     const productId = selectedStoreProduct ? selectedStoreProduct.id : `prod-custom-${Date.now()}`;
     const productName = selectedStoreProduct ? selectedStoreProduct.name : editableOrder.productName.trim();

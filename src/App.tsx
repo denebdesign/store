@@ -267,6 +267,7 @@ function AppContent() {
     setPendingStore(null);
     localStorage.removeItem('boss_auth_session');
     localStorage.removeItem('boss_kakao_user');
+    localStorage.removeItem('jangter_orders_v3');
     setActiveView('boss');
     if (typeof window !== 'undefined' && window.location.pathname.startsWith('/admin')) {
       window.history.replaceState({}, '', '/');

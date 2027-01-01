@@ -53,7 +53,7 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
   const [copiedShare, setCopiedShare] = useState(false);
   const [copiedAccount, setCopiedAccount] = useState(false);
 
-  // Initialize initial default quantity for 1st available product
+  // Initialize initial default quantity for 1st available product & reset store-scoped state
   useEffect(() => {
     if (currentStore && currentStore.products.length > 0) {
       const initial: Record<string, number> = {};
@@ -61,7 +61,13 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
         initial[p.id] = idx === 0 ? 1 : 0;
       });
       setQuantities(initial);
+    } else {
+      setQuantities({});
     }
+    setStep('select');
+    setMatchedPreviousOrder(null);
+    setIsAutoFilled(false);
+    setCompletedOrder(null);
   }, [currentStore.id]);
 
   // Only show modal prompt if customer opened a personalized re-order link (?c=01012345678 or ?ref=...)

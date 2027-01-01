@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import { Store, Order, OrderStatus, Product, PreviousOrderProfile } from '../types';
 import { INITIAL_STORES, INITIAL_ORDERS } from '../data/mockStores';
 import { decodeStoreFromUrl } from '../utils/storePayload';
@@ -156,23 +156,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
 
   const [orders, setOrders] = useState<Order[]>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY_ORDERS) || localStorage.getItem('jangter_orders_v1');
-      if (saved) {
-        const parsed: Order[] = JSON.parse(saved);
-        return parsed.map((o) => ({
-          ...o,
-          items: o.items.map((it) => ({
-            ...it,
-            emoji: it.emoji === '🥕' ? '📦' : (it.emoji || '📦'),
-          })),
-        }));
-      }
-    } catch (e) {
-      console.error(e);
-    }
-    return INITIAL_ORDERS;
+    // Do not seed sample orders into real store sessions (demo uses DemoDashboardView)
+    return [];
   });
+
+  const urlStoreAppliedRef = useRef<boolean>(false);
 
   const [previousOrder, setPreviousOrder] = useState<PreviousOrderProfile | null>(() => {
     try {
@@ -207,7 +195,28 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return 'boss';
   });
 
-  // Keep localStorage and URL sync when activeView changes
+  const handleSetCurrentStoreId = useCallback((id: string) => {
+    const cleanId = String(id || '').trim();
+    if (!cleanId) return;
+    setCurrentStoreId(cleanId);
+    urlStoreAppliedRef.current = true;
+    try {
+      if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/admin')) {
+        const url = new URL(window.location.href);
+        url.searchParams.set('id', cleanId);
+        url.searchParams.delete('storeId');
+        url.searchParams.delete('store');
+        url.searchParams.delete('s');
+        url.searchParams.delete('d');
+        url.searchParams.delete('data');
+        window.history.replaceState({}, '', url.toString());
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  }, []);
+
+  // Keep URL sync when activeView changes
   const handleSetActiveView = (view: 'customer' | 'boss') => {
     setActiveView(view);
     try {
@@ -217,8 +226,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         if (view === 'customer') {
           url.pathname = '/order';
           url.searchParams.delete('view');
-          if (currentStore?.id) {
-            url.searchParams.set('id', currentStore.id);
+          if (currentStoreId) {
+            url.searchParams.set('id', currentStoreId);
           }
           url.searchParams.delete('store');
         } else {
@@ -227,8 +236,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           url.searchParams.delete('mode');
           url.searchParams.delete('d');
           url.searchParams.delete('data');
-          if (currentStore?.id) {
-            url.searchParams.set('id', currentStore.id);
+          if (currentStoreId) {
+            url.searchParams.set('id', currentStoreId);
           }
         }
         window.history.replaceState({}, '', url.toString());
@@ -238,7 +247,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
-  // Watch URL params (e.g. when navigating, refreshed, or opening link)
+  // Watch URL params on initial mount and browser back/forward only
+  // (NEVER re-run on every Firestore stores snapshot, otherwise switching stores snaps back!)
   useEffect(() => {
     const handleUrlChange = () => {
       const params = new URLSearchParams(window.location.search);
@@ -262,6 +272,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             return [decoded, ...prev];
           });
           setCurrentStoreId(decoded.id);
+          urlStoreAppliedRef.current = true;
           setActiveView('customer');
           localStorage.setItem('active_view_mode', 'customer');
           return;
@@ -278,42 +289,24 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           // ignore decode error
         }
 
-        const found = stores.find(
-          (s) =>
-            s.id === rawStoreParam ||
-            s.id === decodedParam ||
-            s.slug === rawStoreParam ||
-            s.slug === decodedParam ||
-            s.name === decodedParam ||
-            s.shortName === decodedParam
-        );
-
-        if (found) {
-          setCurrentStoreId(found.id);
-        } else {
-          // Fetch directly from Firestore for first-time visitors opening a short link
-          getStoreFromFirestore(decodedParam).then((remoteStore) => {
-            if (remoteStore) {
-              setStores((prev) => {
-                const exists = prev.some((s) => s.id === remoteStore.id);
-                return exists ? prev : [remoteStore, ...prev];
-              });
-              setCurrentStoreId(remoteStore.id);
-            } else {
-              // Fallback to custom non-sample store if available
-              const userStore = stores.find((s) => s.ownerKakaoId || !s.id.startsWith('store-jeju-carrot'));
-              if (userStore) {
-                setCurrentStoreId(userStore.id);
+        getStoreFromFirestore(decodedParam).then((remoteStore) => {
+          if (remoteStore) {
+            setStores((prev) => {
+              const idx = prev.findIndex((s) => s.id === remoteStore.id);
+              if (idx >= 0) {
+                const copy = [...prev];
+                copy[idx] = remoteStore;
+                return copy;
               }
-            }
-          }).catch(console.error);
-        }
+              return [remoteStore, ...prev];
+            });
+            setCurrentStoreId(remoteStore.id);
+            urlStoreAppliedRef.current = true;
+          }
+        }).catch(console.error);
 
         // Determine view strictly from URL parameters (never trap root '/' in customer mode)
-        if (
-          viewParam === 'boss' ||
-          modeParam === 'boss'
-        ) {
+        if (viewParam === 'boss' || modeParam === 'boss') {
           setActiveView('boss');
           localStorage.setItem('active_view_mode', 'boss');
         } else if (
@@ -325,10 +318,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         } else if (savedView === 'boss') {
           setActiveView('boss');
         }
-      } else if (
-        viewParam === 'boss' ||
-        modeParam === 'boss'
-      ) {
+      } else if (viewParam === 'boss' || modeParam === 'boss') {
         setActiveView('boss');
         localStorage.setItem('active_view_mode', 'boss');
       } else if (
@@ -345,14 +335,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     handleUrlChange();
     window.addEventListener('popstate', handleUrlChange);
     return () => window.removeEventListener('popstate', handleUrlChange);
-  }, [stores]);
-
+  }, []);
 
   // 1. Real-time Firestore stores synchronization
   useEffect(() => {
     const unsubscribe = subscribeToStores((remoteStores) => {
       if (remoteStores && remoteStores.length > 0) {
-        // Filter out any stale dummy/test stores like 'store-jeju-carrot'
         const validRemoteStores = remoteStores.filter(
           (s) =>
             s.id !== 'store-jeju-carrot' &&
@@ -363,13 +351,32 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         if (validRemoteStores.length > 0) {
           setStores(validRemoteStores);
 
-          // Ensure currentStoreId points to a valid store
+          // Apply URL target store ONLY once before user switches stores manually
           setCurrentStoreId((prevId) => {
-            const params = new URLSearchParams(window.location.search);
-            const targetId = params.get('id') || params.get('storeId') || params.get('s') || params.get('store');
-            if (targetId) {
-              const matched = validRemoteStores.find((s) => s.id === targetId || s.slug === targetId);
-              if (matched) return matched.id;
+            if (!urlStoreAppliedRef.current) {
+              const params = new URLSearchParams(window.location.search);
+              const targetId = params.get('id') || params.get('storeId') || params.get('s') || params.get('store');
+              if (targetId) {
+                let decoded = targetId;
+                try {
+                  decoded = decodeURIComponent(targetId).trim();
+                } catch {
+                  // ignore
+                }
+                const matched = validRemoteStores.find(
+                  (s) =>
+                    s.id === targetId ||
+                    s.id === decoded ||
+                    s.slug === targetId ||
+                    s.slug === decoded ||
+                    s.name === decoded ||
+                    s.shortName === decoded
+                );
+                if (matched) {
+                  urlStoreAppliedRef.current = true;
+                  return matched.id;
+                }
+              }
             }
             if (prevId && validRemoteStores.some((s) => s.id === prevId)) {
               return prevId;
@@ -382,15 +389,17 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return () => unsubscribe();
   }, []);
 
-  // 2. Real-time Firestore orders synchronization for current active store
+  // 2. Real-time Firestore orders synchronization strictly isolated to currentStoreId
   useEffect(() => {
-    if (!currentStoreId) return;
+    if (!currentStoreId) {
+      setOrders([]);
+      return;
+    }
+    // Immediately clear previous store's orders so they never flash or leak across stores
+    setOrders([]);
     const unsubscribe = subscribeToStoreOrders(currentStoreId, (remoteOrders) => {
       if (remoteOrders) {
-        setOrders((prev) => {
-          const otherStoreOrders = prev.filter((o) => o.storeId !== currentStoreId);
-          return [...remoteOrders, ...otherStoreOrders];
-        });
+        setOrders(remoteOrders.filter((o) => o.storeId === currentStoreId));
       }
     });
     return () => unsubscribe();
@@ -404,13 +413,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, [stores]);
 
+  // Do not persist cross-store orders in shared browser localStorage
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY_ORDERS, JSON.stringify(orders));
+      localStorage.removeItem(STORAGE_KEY_ORDERS);
+      localStorage.removeItem('jangter_orders_v1');
     } catch (e) {
       console.error(e);
     }
-  }, [orders]);
+  }, []);
 
   useEffect(() => {
     try {
@@ -443,7 +454,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }[];
   }): Order => {
     const nextOrderNumber =
-      orders.length > 0 ? Math.max(...orders.map((o) => o.orderNumber)) + 1 : 1001;
+      currentStoreOrders.length > 0 ? Math.max(...currentStoreOrders.map((o) => o.orderNumber)) + 1 : 1001;
 
     const totalAmount = data.items.reduce((sum, item) => sum + item.price * item.quantity, 0);
     const totalUnits = data.items.reduce((sum, item) => sum + item.quantity, 0);
@@ -580,7 +591,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return [newStore, ...prev];
     });
 
-    setCurrentStoreId(newStore.id);
+    handleSetCurrentStoreId(newStore.id);
 
     // Save to Firestore
     saveStoreToFirestore(newStore).catch((err) => {
@@ -625,8 +636,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const findPreviousOrderByPhone = (phoneInput: string): Order | undefined => {
     const clean = phoneInput.replace(/[^0-9]/g, '');
     if (clean.length < 10) return undefined;
-    // Find the latest order with this phone
-    return orders.find((o) => o.phone.replace(/[^0-9]/g, '') === clean);
+    // Search strictly inside the current store's orders (never leak other farms' customer data)
+    return currentStoreOrders.find((o) => o.phone.replace(/[^0-9]/g, '') === clean);
   };
 
   const exportOrdersToCSV = () => {
@@ -717,7 +728,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setStores((prev) => {
       const remaining = prev.filter((s) => s.id !== storeId);
       if (currentStoreId === storeId && remaining.length > 0) {
-        setCurrentStoreId(remaining[0].id);
+        handleSetCurrentStoreId(remaining[0].id);
       }
       return remaining;
     });
@@ -743,7 +754,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         stores,
         currentStoreId,
         currentStore,
-        setCurrentStoreId,
+        setCurrentStoreId: handleSetCurrentStoreId,
         orders,
         currentStoreOrders,
         activeView,
