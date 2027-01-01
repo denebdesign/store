@@ -63,10 +63,6 @@ export const NewStoreOnboardingModal: React.FC<NewStoreOnboardingModalProps> = (
       description: '제철 맞은 신선한 농산물',
     };
 
-    // Default invite code: last 4 digits of phone or random 4 digits
-    const cleanPhone = ownerPhone.replace(/[^0-9]/g, '');
-    const defaultInviteCode = cleanPhone.length >= 4 ? cleanPhone.slice(-4) : `${Math.floor(1000 + Math.random() * 9000)}`;
-
     const newStore = createNewStore({
       name: storeName.trim(),
       shortName: storeName.trim().slice(0, 10),
@@ -82,7 +78,7 @@ export const NewStoreOnboardingModal: React.FC<NewStoreOnboardingModalProps> = (
       ownerKakaoId: kakaoUser?.id,
       ownerKakaoNickname: kakaoUser?.nickname,
       managerKakaoIds: kakaoUser?.id ? [kakaoUser.id] : [],
-      inviteCode: defaultInviteCode,
+      maxManagers: 2,
       products: [
         {
           id: `prod-${Date.now()}-1`,

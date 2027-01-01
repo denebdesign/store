@@ -10,12 +10,14 @@ interface BossKakaoLoginViewProps {
   onSuccess: (user?: KakaoUser) => void | Promise<void>;
   onOpenNewStoreModal?: (user?: KakaoUser) => void;
   onGoCustomerOrder?: () => void;
+  onOpenDemo?: () => void;
 }
 
 export const BossKakaoLoginView: React.FC<BossKakaoLoginViewProps> = ({
   onSuccess,
   onOpenNewStoreModal,
   onGoCustomerOrder,
+  onOpenDemo,
 }) => {
   const [isLoading, setIsLoading] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
@@ -150,14 +152,14 @@ export const BossKakaoLoginView: React.FC<BossKakaoLoginViewProps> = ({
             {/* Customer Protection Notice */}
             <div className="flex items-center justify-center gap-1 text-[11px] text-stone-500 text-center py-0.5">
               <Lock className="w-3 h-3 text-stone-400 shrink-0" />
-              <span>미인가 고객 접근 차단: 최초 로그인 시 보안코드 인증 필요</span>
+              <span>승인된 카카오 계정만 접속 가능 · 최초 1회 전화번호 승인</span>
             </div>
 
             {/* Sample Preview Buttons (2-column compact row) */}
             <div className={onGoCustomerOrder ? 'grid grid-cols-2 gap-2 pt-1' : 'grid grid-cols-1 gap-2 pt-1'}>
               <button
                 type="button"
-                onClick={() => onSuccess()}
+                onClick={() => onOpenDemo?.()}
                 className="py-2.5 px-3 bg-stone-50 hover:bg-stone-100 active:scale-[0.98] text-stone-800 rounded-xl border border-stone-200 transition flex flex-col items-center justify-center gap-1 touch-manipulation"
                 id="demo-login-bypass-btn"
               >
@@ -233,10 +235,10 @@ export const BossKakaoLoginView: React.FC<BossKakaoLoginViewProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => onSuccess()}
+                  onClick={() => onOpenDemo?.()}
                   className="py-1.5 px-2.5 bg-amber-200 hover:bg-amber-300 text-amber-900 rounded-lg font-bold text-[11px] transition"
                 >
-                  샘플 데이터로 체험하기
+                  가상 샘플로 체험하기
                 </button>
               </div>
             </div>

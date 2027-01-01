@@ -11,9 +11,11 @@ import {
   query,
   where,
   arrayUnion,
+  arrayRemove,
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
-import { Store, Order, PreviousOrderProfile, UserProfile } from '../types';
+import { Store, Order, PreviousOrderProfile, UserProfile, AccessRequest } from '../types';
+import { DEFAULT_MAX_MANAGERS, isSuperAdmin, normalizeKakaoId } from '../constants/admin';
 
 /**
  * Normalizes phone numbers (removes hyphens, spaces) for consistent lookups
@@ -407,5 +409,236 @@ export async function addManagerToStoreInFirestore(storeId: string, kakaoUserId:
     throw error;
   }
 }
+
+/**
+ * Computes deduplicated count of authorized accounts for a store
+ */
+export function getStoreManagerIds(store: Store): string[] {
+  const ids = new Set<string>();
+  const ownerId = normalizeKakaoId(store.ownerKakaoId);
+  if (ownerId) ids.add(ownerId);
+  if (Array.isArray(store.managerKakaoIds)) {
+    store.managerKakaoIds.forEach((id) => {
+      const clean = normalizeKakaoId(id);
+      if (clean) ids.add(clean);
+    });
+  }
+  return Array.from(ids);
+}
+
+/**
+ * Submits or resubmits a phone-based approval request for a specific store & Kakao user.
+ * Deterministic doc ID prevents duplicate pending spam per (storeId, kakaoUserId).
+ */
+export async function submitAccessRequestInFirestore(params: {
+  storeId: string;
+  storeName: string;
+  kakaoUserId: string;
+  kakaoNickname: string;
+  kakaoProfileImage?: string;
+  requesterName: string;
+  requesterPhone: string;
+  role?: 'owner' | 'staff';
+}): Promise<AccessRequest> {
+  const cleanId = normalizeKakaoId(params.kakaoUserId);
+  if (!params.storeId || !cleanId || cleanId.startsWith('kakao_')) {
+    throw new Error('유효한 카카오 계정 또는 상점 정보가 없습니다.');
+  }
+
+  const reqId = `${params.storeId}_${cleanId}`;
+  const now = new Date().toISOString();
+  const reqRef = doc(db, 'accessRequests', reqId);
+
+  const requestData: AccessRequest = {
+    id: reqId,
+    storeId: params.storeId,
+    storeName: params.storeName,
+    kakaoUserId: cleanId,
+    kakaoNickname: params.kakaoNickname || '사용자',
+    kakaoProfileImage: params.kakaoProfileImage || '',
+    requesterName: params.requesterName.trim(),
+    requesterPhone: params.requesterPhone.trim(),
+    role: params.role || 'staff',
+    status: 'pending',
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  await setDoc(reqRef, requestData);
+  return requestData;
+}
+
+/**
+ * Fetches a single user's access requests across all stores
+ */
+export async function getUserAccessRequestsFromFirestore(kakaoUserId: string): Promise<AccessRequest[]> {
+  const cleanId = normalizeKakaoId(kakaoUserId);
+  if (!cleanId) return [];
+  try {
+    const q = query(collection(db, 'accessRequests'), where('kakaoUserId', '==', cleanId));
+    const snapshot = await getDocs(q);
+    const list: AccessRequest[] = [];
+    snapshot.forEach((d) => list.push(d.data() as AccessRequest));
+    list.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+    return list;
+  } catch (error) {
+    console.error('[Firestore] Error fetching user access requests:', error);
+    return [];
+  }
+}
+
+/**
+ * Real-time subscription to access requests (all stores for /admin, or single store for store owner)
+ */
+export function subscribeToAccessRequests(
+  onUpdate: (requests: AccessRequest[]) => void,
+  storeId?: string,
+  onError?: (error: Error) => void
+): () => void {
+  const col = collection(db, 'accessRequests');
+  const target = storeId ? query(col, where('storeId', '==', storeId)) : col;
+
+  return onSnapshot(
+    target,
+    (snapshot) => {
+      const list: AccessRequest[] = [];
+      snapshot.forEach((d) => list.push(d.data() as AccessRequest));
+      list.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+      onUpdate(list);
+    },
+    (err) => {
+      console.error('[Firestore] Access requests listener error:', err);
+      onError?.(err);
+    }
+  );
+}
+
+/**
+ * Approves an access request while enforcing the store's paid-plan manager seat limit.
+ */
+export async function approveAccessRequestInFirestore(
+  request: AccessRequest,
+  approverKakaoId: string
+): Promise<void> {
+  const cleanApprover = normalizeKakaoId(approverKakaoId);
+  const cleanTarget = normalizeKakaoId(request.kakaoUserId);
+  if (!cleanApprover || !cleanTarget) {
+    throw new Error('승인 처리할 계정 정보가 올바르지 않습니다.');
+  }
+
+  const storeRef = doc(db, 'stores', request.storeId);
+  const storeDoc = await getDoc(storeRef);
+  if (!storeDoc.exists()) {
+    throw new Error('해당 상점을 찾을 수 없습니다.');
+  }
+
+  const store = storeDoc.data() as Store;
+  const maxManagers = store.maxManagers ?? DEFAULT_MAX_MANAGERS;
+  const currentIds = getStoreManagerIds(store);
+
+  if (!currentIds.includes(cleanTarget) && currentIds.length >= maxManagers) {
+    throw new Error(`관리자 허용 인원(${maxManagers}명)이 모두 찼습니다. 먼저 기존 계정을 해제하거나 허용 인원을 늘려주세요.`);
+  }
+
+  await addManagerToStoreInFirestore(request.storeId, cleanTarget, request.kakaoNickname);
+
+  const now = new Date().toISOString();
+  await updateDoc(doc(db, 'accessRequests', request.id), {
+    status: 'approved',
+    resolvedByKakaoId: cleanApprover,
+    resolvedAt: now,
+    updatedAt: now,
+  });
+}
+
+/**
+ * Rejects a pending access request
+ */
+export async function rejectAccessRequestInFirestore(
+  requestId: string,
+  approverKakaoId: string
+): Promise<void> {
+  const cleanApprover = normalizeKakaoId(approverKakaoId);
+  const now = new Date().toISOString();
+  await updateDoc(doc(db, 'accessRequests', requestId), {
+    status: 'rejected',
+    resolvedByKakaoId: cleanApprover,
+    resolvedAt: now,
+    updatedAt: now,
+  });
+}
+
+/**
+ * Revokes an authorized manager's access from a store (updates both store & user docs).
+ * Non-super-admins cannot revoke the store owner.
+ */
+export async function revokeManagerFromStoreInFirestore(
+  storeId: string,
+  targetKakaoId: string,
+  revokerKakaoId: string
+): Promise<void> {
+  const cleanTarget = normalizeKakaoId(targetKakaoId);
+  const cleanRevoker = normalizeKakaoId(revokerKakaoId);
+  if (!storeId || !cleanTarget) {
+    throw new Error('해제할 계정 정보가 올바르지 않습니다.');
+  }
+
+  const storeRef = doc(db, 'stores', storeId);
+  const storeDoc = await getDoc(storeRef);
+  if (!storeDoc.exists()) {
+    throw new Error('해당 상점을 찾을 수 없습니다.');
+  }
+
+  const store = storeDoc.data() as Store;
+  const ownerId = normalizeKakaoId(store.ownerKakaoId);
+
+  if (ownerId && ownerId === cleanTarget && !isSuperAdmin(cleanRevoker)) {
+    throw new Error('대표 사장님 계정은 운영자만 해제할 수 있습니다.');
+  }
+
+  const storeUpdates: Record<string, any> = {
+    managerKakaoIds: arrayRemove(cleanTarget),
+  };
+  if (ownerId === cleanTarget) {
+    storeUpdates.ownerKakaoId = '';
+  }
+  await updateDoc(storeRef, storeUpdates);
+
+  // Remove storeId from user profile
+  const userRef = doc(db, 'users', cleanTarget);
+  const userDoc = await getDoc(userRef);
+  if (userDoc.exists()) {
+    await updateDoc(userRef, {
+      storeIds: arrayRemove(storeId),
+    });
+  }
+
+  // Mark matching access request as revoked if present
+  const reqRef = doc(db, 'accessRequests', `${storeId}_${cleanTarget}`);
+  const reqDoc = await getDoc(reqRef);
+  if (reqDoc.exists()) {
+    const now = new Date().toISOString();
+    await updateDoc(reqRef, {
+      status: 'revoked',
+      resolvedByKakaoId: cleanRevoker,
+      resolvedAt: now,
+      updatedAt: now,
+    });
+  }
+}
+
+/**
+ * Updates the maximum authorized admin count for a store (super-admin only in UI)
+ */
+export async function updateStoreMaxManagersInFirestore(
+  storeId: string,
+  maxManagers: number
+): Promise<void> {
+  const clamped = Math.max(1, Math.min(20, Math.round(maxManagers)));
+  await updateDoc(doc(db, 'stores', storeId), {
+    maxManagers: clamped,
+  });
+}
+
 
 

@@ -6,19 +6,25 @@ import { StoreSettingsModal } from './StoreSettingsModal';
 import { KakaoShareModal } from './KakaoShareModal';
 import { DataImportModal } from './DataImportModal';
 import { NewStoreOnboardingModal } from './NewStoreOnboardingModal';
-import { 
-  FileSpreadsheet, Share2, Settings, Power, Clock, Search, 
-  Package, ChevronRight, CheckCircle2, AlertCircle, Phone, ArrowUpRight, Filter, Calendar, LogOut, Upload, Plus, ChevronDown, Trash2, Smartphone, KeyRound, Copy, Check
+import {
+  FileSpreadsheet, Share2, Settings, Power, Clock, Search,
+  Package, ChevronRight, CheckCircle2, AlertCircle, Phone, ArrowUpRight, Filter, Calendar, LogOut, Upload, Plus, ChevronDown, Trash2, Smartphone, ShieldCheck
 } from 'lucide-react';
+import { KakaoUser } from '../services/kakaoService';
+import { isSuperAdmin } from '../constants/admin';
 
 interface BossDashboardViewProps {
   onLogout?: () => void;
   onOpenCustomerPreview?: () => void;
+  kakaoUser?: KakaoUser | null;
+  onOpenSuperAdmin?: () => void;
 }
 
 export const BossDashboardView: React.FC<BossDashboardViewProps> = ({
   onLogout,
   onOpenCustomerPreview,
+  kakaoUser,
+  onOpenSuperAdmin,
 }) => {
   const {
     stores,
@@ -44,7 +50,6 @@ export const BossDashboardView: React.FC<BossDashboardViewProps> = ({
   const [isKakaoModalOpen, setIsKakaoModalOpen] = useState(false);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [isNewStoreModalOpen, setIsNewStoreModalOpen] = useState(false);
-  const [copiedInviteCode, setCopiedInviteCode] = useState(false);
 
   // Active selected order resolved directly from latest orders state
   const selectedOrder = useMemo(() => {
@@ -282,32 +287,21 @@ export const BossDashboardView: React.FC<BossDashboardViewProps> = ({
             </button>
           </div>
 
-          {/* Row 3: Boss Invite Code Info Pill (고객 유입 차단 보안코드 표시) */}
-          <div className="flex items-center justify-between px-2.5 py-1.5 bg-stone-800/80 border border-stone-700/60 rounded-xl text-[11px] text-stone-300">
-            <div className="flex items-center gap-1.5">
-              <KeyRound className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-              <span>사장님 보안코드:</span>
-              <span className="font-mono font-black text-amber-300 tracking-wider">
-                {currentStore.inviteCode || (currentStore.ownerPhone.replace(/[^0-9]/g, '').slice(-4) || '7788')}
-              </span>
-              <span className="text-[10px] text-stone-400 hidden xs:inline">(새 기기 로그인/직원 초대용)</span>
-            </div>
-
+          {/* Row 3: Operator-only /admin shortcut (hidden from all regular users & store owners) */}
+          {isSuperAdmin(kakaoUser?.id) && onOpenSuperAdmin && (
             <button
               type="button"
-              onClick={() => {
-                const code = currentStore.inviteCode || (currentStore.ownerPhone.replace(/[^0-9]/g, '').slice(-4) || '7788');
-                navigator.clipboard.writeText(code);
-                setCopiedInviteCode(true);
-                setTimeout(() => setCopiedInviteCode(false), 2000);
-              }}
-              className="px-2 py-0.5 bg-stone-700 hover:bg-stone-650 text-stone-200 hover:text-white rounded-lg text-[10px] font-bold transition flex items-center gap-1 shrink-0"
-              title="보안코드 복사"
+              onClick={onOpenSuperAdmin}
+              className="w-full flex items-center justify-between px-3 py-2 bg-stone-800 hover:bg-stone-750 border border-emerald-500/30 rounded-xl text-xs text-stone-200 transition"
+              id="open-super-admin-btn"
             >
-              {copiedInviteCode ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
-              <span>{copiedInviteCode ? '복사됨' : '코드 복사'}</span>
+              <span className="flex items-center gap-1.5 font-bold">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <span>운영자 승인 관리 (/admin)</span>
+              </span>
+              <span className="text-[10.5px] font-bold text-emerald-300">열기</span>
             </button>
-          </div>
+          )}
         </div>
       </header>
 
@@ -751,6 +745,7 @@ export const BossDashboardView: React.FC<BossDashboardViewProps> = ({
         isOpen={isSettingsModalOpen}
         onClose={() => setIsSettingsModalOpen(false)}
         currentStore={currentStore}
+        kakaoUser={kakaoUser}
         onUpdateStore={updateStoreDetails}
         onAddProduct={addStoreProduct}
         onUpdateProduct={updateStoreProduct}

@@ -54,8 +54,9 @@ export interface Store {
   ownerKakaoId?: string;
   ownerKakaoNickname?: string;
   managerKakaoIds?: string[]; // List of Kakao User IDs authorized as boss/admin
-  inviteCode?: string; // Secret boss code / invite code (e.g. 'FARM-7788' or 6 digits)
-  adminPin?: string; // 4-digit PIN for quick boss login (default '1234')
+  maxManagers?: number; // Paid plan limit for authorized admin accounts per store (default 2)
+  inviteCode?: string; // Legacy field kept for backward compatibility only (not used for auth)
+  adminPin?: string; // Legacy field
   products: Product[];
 }
 
@@ -80,4 +81,21 @@ export interface UserProfile {
   storeIds?: string[];
 }
 
+export type AccessRequestStatus = 'pending' | 'approved' | 'rejected' | 'revoked';
 
+export interface AccessRequest {
+  id: string; // `${storeId}_${kakaoUserId}`
+  storeId: string;
+  storeName: string;
+  kakaoUserId: string;
+  kakaoNickname: string;
+  kakaoProfileImage?: string;
+  requesterName: string;
+  requesterPhone: string;
+  role: 'owner' | 'staff';
+  status: AccessRequestStatus;
+  createdAt: string;
+  updatedAt: string;
+  resolvedByKakaoId?: string;
+  resolvedAt?: string;
+}

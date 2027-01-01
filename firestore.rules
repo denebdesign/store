@@ -28,5 +28,17 @@ service cloud.firestore {
     match /users/{userId} {
       allow read, write: if true;
     }
+
+    // Access Requests: Phone-based manager approval workflow
+    // NOTE: Full request.auth enforcement requires migrating Kakao login to Firebase Custom Tokens (server-side).
+    match /accessRequests/{requestId} {
+      allow read: if true;
+      allow create, update: if request.resource.data.storeId is string &&
+                               request.resource.data.kakaoUserId is string &&
+                               request.resource.data.requesterName is string &&
+                               request.resource.data.requesterPhone is string &&
+                               request.resource.data.status in ['pending', 'approved', 'rejected', 'revoked'];
+      allow delete: if false;
+    }
   }
 }
