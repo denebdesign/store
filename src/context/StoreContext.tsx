@@ -216,7 +216,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         const url = new URL(window.location.href);
         if (view === 'customer') {
           url.pathname = '/order';
-          url.searchParams.set('view', 'customer');
+          url.searchParams.delete('view');
           if (currentStore?.id) {
             url.searchParams.set('id', currentStore.id);
           }

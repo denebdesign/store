@@ -273,10 +273,6 @@ function AppContent() {
     }
   };
 
-  const isLegacyPreviewUrl =
-    typeof window !== 'undefined' &&
-    new URLSearchParams(window.location.search).get('view') === 'customer';
-
   const handleExitCustomerPreview = () => {
     setIsCustomerPreview(false);
     setActiveView('boss');
@@ -306,9 +302,10 @@ function AppContent() {
       <div className="flex-1 w-full max-w-full flex flex-col items-center justify-center overflow-x-hidden">
         {showCustomerView ? (
           <div className="flex-1 w-full max-w-full flex flex-col items-center justify-start overflow-x-hidden">
-            {/* Customer Order Experience */}
+            {/* Customer Order Experience: real customer links NEVER receive onExitPreview */}
             <CustomerOrderView
-              onExitPreview={isCustomerPreview || isLegacyPreviewUrl ? handleExitCustomerPreview : undefined}
+              onExitPreview={isCustomerPreview ? handleExitCustomerPreview : undefined}
+              previewLabel={isBossAuthenticated ? '미리보기 닫기' : '샘플 닫기'}
             />
           </div>
         ) : !isBossAuthenticated ? (

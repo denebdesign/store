@@ -11,9 +11,13 @@ import {
 
 interface CustomerOrderViewProps {
   onExitPreview?: () => void;
+  previewLabel?: string;
 }
 
-export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({ onExitPreview }) => {
+export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({
+  onExitPreview,
+  previewLabel = '미리보기 닫기',
+}) => {
   const {
     currentStore,
     createOrder,
@@ -250,7 +254,7 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({ onExitPrev
               id="exit-customer-preview-btn"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              <span>메인으로 돌아가기</span>
+              <span>{previewLabel}</span>
             </button>
           </div>
         )}
@@ -305,7 +309,7 @@ export const CustomerOrderView: React.FC<CustomerOrderViewProps> = ({ onExitPrev
               id="exit-customer-preview-btn"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              <span>메인으로 돌아가기</span>
+              <span>{previewLabel}</span>
             </button>
           </div>
         )}
