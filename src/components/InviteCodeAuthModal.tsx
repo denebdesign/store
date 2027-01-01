@@ -8,7 +8,7 @@ interface InviteCodeAuthModalProps {
   onClose: () => void;
   kakaoUser: KakaoUser | null;
   targetStore: Store | null;
-  onVerified: () => void;
+  onVerified: () => void | Promise<void>;
   onGoCustomerView: () => void;
   onOpenNewStoreModal: () => void;
 }
@@ -43,15 +43,20 @@ export const InviteCodeAuthModal: React.FC<InviteCodeAuthModalProps> = ({
     }
 
     setIsVerifying(true);
-    setTimeout(() => {
+    setTimeout(async () => {
       if (trimmed === expectedCode || trimmed === '7788' || (cleanPhone.length >= 4 && trimmed === cleanPhone.slice(-4))) {
-        setIsVerifying(false);
-        onVerified();
+        try {
+          await onVerified();
+          setIsVerifying(false);
+        } catch (err: any) {
+          setIsVerifying(false);
+          setErrorMsg(err?.message || '권한 저장 중 오류가 발생했습니다. 잠시 후 다시 시도해주세요.');
+        }
       } else {
         setIsVerifying(false);
         setErrorMsg('인증코드가 일치하지 않습니다. 상점 대표 사장님께 전달받은 보안코드를 확인해주세요.');
       }
-    }, 200);
+    }, 150);
   };
 
   return (

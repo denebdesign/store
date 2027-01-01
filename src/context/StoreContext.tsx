@@ -4,6 +4,7 @@ import { INITIAL_STORES, INITIAL_ORDERS } from '../data/mockStores';
 import { decodeStoreFromUrl } from '../utils/storePayload';
 import {
   saveStoreToFirestore,
+  patchStoreInFirestore,
   subscribeToStores,
   createOrderInFirestore,
   subscribeToStoreOrders,
@@ -496,89 +497,63 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const toggleOrderActive = (storeId: string) => {
+    const target = stores.find((s) => s.id === storeId);
+    if (!target) return;
+    const nextActive = !target.isOrderActive;
     setStores((prev) =>
-      prev.map((s) => {
-        if (s.id === storeId) {
-          const updated = { ...s, isOrderActive: !s.isOrderActive };
-          saveStoreToFirestore(updated).catch(console.error);
-          return updated;
-        }
-        return s;
-      })
+      prev.map((s) => (s.id === storeId ? { ...s, isOrderActive: nextActive } : s))
     );
+    patchStoreInFirestore(storeId, { isOrderActive: nextActive }).catch(console.error);
   };
 
   const updateDeadline = (storeId: string, deadline: string) => {
     setStores((prev) =>
-      prev.map((s) => {
-        if (s.id === storeId) {
-          const updated = { ...s, orderDeadline: deadline };
-          saveStoreToFirestore(updated).catch(console.error);
-          return updated;
-        }
-        return s;
-      })
+      prev.map((s) => (s.id === storeId ? { ...s, orderDeadline: deadline } : s))
     );
+    patchStoreInFirestore(storeId, { orderDeadline: deadline }).catch(console.error);
   };
 
   const updateStoreDetails = (updated: Partial<Store>) => {
+    // Strip managerKakaoIds/ownerKakaoId unless explicitly provided so stale UI state never wipes them
     setStores((prev) =>
-      prev.map((s) => {
-        if (s.id === currentStoreId) {
-          const merged = { ...s, ...updated };
-          saveStoreToFirestore(merged).catch(console.error);
-          return merged;
-        }
-        return s;
-      })
+      prev.map((s) => (s.id === currentStoreId ? { ...s, ...updated } : s))
     );
+    patchStoreInFirestore(currentStoreId, updated).catch(console.error);
   };
 
   const addStoreProduct = (productData: Omit<Product, 'id'>) => {
+    const target = stores.find((s) => s.id === currentStoreId);
+    if (!target) return;
     const newProduct: Product = {
       ...productData,
       id: `p-${Date.now()}`,
       isAvailable: true,
     };
+    const nextProducts = [...target.products, newProduct];
     setStores((prev) =>
-      prev.map((s) => {
-        if (s.id === currentStoreId) {
-          const updated = { ...s, products: [...s.products, newProduct] };
-          saveStoreToFirestore(updated).catch(console.error);
-          return updated;
-        }
-        return s;
-      })
+      prev.map((s) => (s.id === currentStoreId ? { ...s, products: nextProducts } : s))
     );
+    patchStoreInFirestore(currentStoreId, { products: nextProducts }).catch(console.error);
   };
 
   const updateStoreProduct = (product: Product) => {
+    const target = stores.find((s) => s.id === currentStoreId);
+    if (!target) return;
+    const nextProducts = target.products.map((p) => (p.id === product.id ? product : p));
     setStores((prev) =>
-      prev.map((s) => {
-        if (s.id === currentStoreId) {
-          const updated = {
-            ...s,
-            products: s.products.map((p) => (p.id === product.id ? product : p)),
-          };
-          saveStoreToFirestore(updated).catch(console.error);
-          return updated;
-        }
-        return s;
-      })
+      prev.map((s) => (s.id === currentStoreId ? { ...s, products: nextProducts } : s))
     );
+    patchStoreInFirestore(currentStoreId, { products: nextProducts }).catch(console.error);
   };
 
   const deleteStoreProduct = (productId: string) => {
+    const target = stores.find((s) => s.id === currentStoreId);
+    if (!target) return;
+    const nextProducts = target.products.filter((p) => p.id !== productId);
     setStores((prev) =>
-      prev.map((s) => {
-        if (s.id === currentStoreId) {
-          const updated = { ...s, products: s.products.filter((p) => p.id !== productId) };
-          saveStoreToFirestore(updated).catch(console.error);
-          return updated;
-        }
-        return s;
-      })
+      prev.map((s) => (s.id === currentStoreId ? { ...s, products: nextProducts } : s))
     );
+    patchStoreInFirestore(currentStoreId, { products: nextProducts }).catch(console.error);
   };
 
   const createNewStore = (storeData: Omit<Store, 'id' | 'slug'>): Store => {
@@ -616,29 +591,31 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const registerManagerToStore = async (storeId: string, kakaoUserId: string, nickname?: string) => {
-    // Update local state
+    const cleanId = String(kakaoUserId || '').trim();
+    // Atomically persist to Firestore FIRST (both stores.managerKakaoIds & users.storeIds)
+    await addManagerToStoreInFirestore(storeId, cleanId, nickname);
+
+    // Then reflect in local React state
     setStores((prev) =>
       prev.map((s) => {
-        if (s.id === storeId) {
-          const list = s.managerKakaoIds ? [...s.managerKakaoIds] : (s.ownerKakaoId ? [s.ownerKakaoId] : []);
-          if (!list.includes(kakaoUserId)) {
-            list.push(kakaoUserId);
-          }
-          const updated: Store = {
-            ...s,
-            managerKakaoIds: list,
-            ...(s.ownerKakaoId ? {} : { ownerKakaoId: kakaoUserId }),
-            ...(nickname && !s.ownerKakaoNickname ? { ownerKakaoNickname: nickname } : {}),
-          };
-          saveStoreToFirestore(updated).catch(console.error);
-          return updated;
+        if (s.id !== storeId) return s;
+        const ownerId = s.ownerKakaoId != null ? String(s.ownerKakaoId).trim() : '';
+        const list = Array.isArray(s.managerKakaoIds)
+          ? s.managerKakaoIds.map((id) => String(id).trim()).filter(Boolean)
+          : ownerId
+          ? [ownerId]
+          : [];
+        if (!list.includes(cleanId)) {
+          list.push(cleanId);
         }
-        return s;
+        return {
+          ...s,
+          managerKakaoIds: list,
+          ...(ownerId ? {} : { ownerKakaoId: cleanId }),
+          ...(nickname && !s.ownerKakaoNickname ? { ownerKakaoNickname: nickname } : {}),
+        };
       })
     );
-
-    // Update in Firestore
-    await addManagerToStoreInFirestore(storeId, kakaoUserId, nickname);
   };
 
   const savePreviousOrderProfile = (profile: PreviousOrderProfile) => {

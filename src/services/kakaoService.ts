@@ -59,32 +59,50 @@ export const loginWithKakao = (): Promise<{ success: boolean; user?: KakaoUser; 
       kakao.Auth.login({
         persistAccessToken: true,
         success: () => {
-          kakao.API.request({
-            url: '/v2/user/me',
-            success: (res: any) => {
-              const kakaoAccount = res.kakao_account || {};
-              const profile = kakaoAccount.profile || {};
-              done({
-                success: true,
-                user: {
-                  id: String(res.id),
-                  nickname: profile.nickname || '사장님',
-                  profileImage: profile.profile_image_url || '',
-                  email: kakaoAccount.email || '',
-                },
-              });
-            },
-            fail: (apiErr: any) => {
-              console.warn('[Kakao] /v2/user/me fail:', apiErr);
-              done({
-                success: true,
-                user: {
-                  id: 'kakao_' + Date.now(),
-                  nickname: '사장님',
-                },
-              });
-            },
-          });
+          const fetchProfile = (retried = false) => {
+            kakao.API.request({
+              url: '/v2/user/me',
+              success: (res: any) => {
+                const realId = res?.id != null ? String(res.id).trim() : '';
+                if (!realId) {
+                  if (!retried) {
+                    setTimeout(() => fetchProfile(true), 400);
+                    return;
+                  }
+                  done({
+                    success: false,
+                    errorCode: 'missing_user_id',
+                    error: '카카오 계정 ID를 확인하지 못했습니다. 다시 로그인해주세요.',
+                  });
+                  return;
+                }
+                const kakaoAccount = res.kakao_account || {};
+                const profile = kakaoAccount.profile || {};
+                done({
+                  success: true,
+                  user: {
+                    id: realId,
+                    nickname: profile.nickname || '사장님',
+                    profileImage: profile.profile_image_url || '',
+                    email: kakaoAccount.email || '',
+                  },
+                });
+              },
+              fail: (apiErr: any) => {
+                console.warn('[Kakao] /v2/user/me fail:', apiErr);
+                if (!retried) {
+                  setTimeout(() => fetchProfile(true), 400);
+                  return;
+                }
+                done({
+                  success: false,
+                  errorCode: 'profile_fetch_failed',
+                  error: '카카오 사용자 정보를 불러오지 못했습니다. 네트워크 상태를 확인한 뒤 다시 로그인해주세요.',
+                });
+              },
+            });
+          };
+          fetchProfile(false);
         },
         fail: (err: any) => {
           const code = err?.error || err?.code || '';

@@ -10,6 +10,7 @@ import {
   onSnapshot,
   query,
   where,
+  arrayUnion,
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { Store, Order, PreviousOrderProfile, UserProfile } from '../types';
@@ -39,6 +40,46 @@ export async function saveStoreToFirestore(store: Store): Promise<void> {
   } catch (error) {
     console.error(`[Firestore] Error saving store ${store.id}:`, error);
     throw error;
+  }
+}
+
+/**
+ * Patches only specific fields on a store document so unrelated fields (like managerKakaoIds)
+ * are never overwritten by stale local snapshots.
+ */
+export async function patchStoreInFirestore(storeId: string, updates: Partial<Store>): Promise<void> {
+  if (!storeId || storeId === 'store-jeju-carrot') return;
+  try {
+    const storeRef = doc(db, 'stores', storeId);
+    await updateDoc(storeRef, updates);
+    console.log(`[Firestore] Store ${storeId} patched successfully`);
+  } catch (error) {
+    console.error(`[Firestore] Error patching store ${storeId}:`, error);
+    throw error;
+  }
+}
+
+/**
+ * Fetches all valid stores directly from Firestore (used for authoritative login checks)
+ */
+export async function getAllStoresFromFirestore(): Promise<Store[]> {
+  try {
+    const snapshot = await getDocs(collection(db, 'stores'));
+    const stores: Store[] = [];
+    snapshot.forEach((d) => {
+      const s = d.data() as Store;
+      if (
+        s.id !== 'store-jeju-carrot' &&
+        s.shortName !== '구좌당근' &&
+        !(s.name && s.name.includes('구좌'))
+      ) {
+        stores.push(s);
+      }
+    });
+    return stores;
+  } catch (error) {
+    console.error('[Firestore] Error fetching all stores:', error);
+    return [];
   }
 }
 
@@ -199,7 +240,25 @@ export async function lookupCustomerProfileInFirestore(
 }
 
 /**
- * Saves or updates Kakao authenticated user in Firestore
+ * Fetches a Kakao user profile from Firestore (including authorized storeIds)
+ */
+export async function getUserProfileFromFirestore(kakaoUserId: string): Promise<UserProfile | null> {
+  const cleanId = String(kakaoUserId || '').trim();
+  if (!cleanId) return null;
+  try {
+    const userDoc = await getDoc(doc(db, 'users', cleanId));
+    if (userDoc.exists()) {
+      return userDoc.data() as UserProfile;
+    }
+    return null;
+  } catch (error) {
+    console.error(`[Firestore] Error fetching user profile ${cleanId}:`, error);
+    return null;
+  }
+}
+
+/**
+ * Saves or updates Kakao authenticated user in Firestore (preserving existing storeIds)
  */
 export async function saveUserProfileToFirestore(user: {
   id: string;
@@ -207,13 +266,15 @@ export async function saveUserProfileToFirestore(user: {
   email?: string;
   profileImage?: string;
 }): Promise<void> {
+  const cleanId = String(user.id || '').trim();
+  if (!cleanId || cleanId.startsWith('kakao_')) return;
   try {
-    const userRef = doc(db, 'users', user.id);
+    const userRef = doc(db, 'users', cleanId);
     const existingDoc = await getDoc(userRef);
     const now = new Date().toISOString();
 
-    const userData: UserProfile = {
-      id: user.id,
+    const userData: Partial<UserProfile> = {
+      id: cleanId,
       nickname: user.nickname || '사장님',
       email: user.email || '',
       profileImage: user.profileImage || '',
@@ -222,9 +283,9 @@ export async function saveUserProfileToFirestore(user: {
     };
 
     await setDoc(userRef, userData, { merge: true });
-    console.log(`[Firestore] User ${user.id} (${user.nickname}) profile saved successfully`);
+    console.log(`[Firestore] User ${cleanId} (${user.nickname}) profile saved successfully`);
   } catch (error) {
-    console.error(`[Firestore] Error saving user profile ${user.id}:`, error);
+    console.error(`[Firestore] Error saving user profile ${cleanId}:`, error);
   }
 }
 
@@ -296,25 +357,51 @@ export async function deleteStoreFromFirestore(storeId: string): Promise<void> {
 }
 
 /**
- * Registers a Kakao user ID as an authorized manager for a store in Firestore
+ * Atomically registers a Kakao user ID as an authorized manager for a store in Firestore
+ * (both stores/{storeId}.managerKakaoIds and users/{kakaoUserId}.storeIds).
  */
 export async function addManagerToStoreInFirestore(storeId: string, kakaoUserId: string, nickname?: string): Promise<void> {
+  const cleanId = String(kakaoUserId || '').trim();
+  if (!storeId || !cleanId || cleanId.startsWith('kakao_')) {
+    throw new Error('유효한 상점 또는 카카오 계정 정보가 없습니다.');
+  }
+
   try {
     const storeRef = doc(db, 'stores', storeId);
     const storeDoc = await getDoc(storeRef);
-    if (storeDoc.exists()) {
-      const data = storeDoc.data() as Store;
-      const currentManagers = data.managerKakaoIds || (data.ownerKakaoId ? [data.ownerKakaoId] : []);
-      if (!currentManagers.includes(kakaoUserId)) {
-        currentManagers.push(kakaoUserId);
-      }
-      await updateDoc(storeRef, {
-        managerKakaoIds: currentManagers,
-        ...(data.ownerKakaoId ? {} : { ownerKakaoId: kakaoUserId }),
-        ...(nickname && !data.ownerKakaoNickname ? { ownerKakaoNickname: nickname } : {}),
-      });
-      console.log(`[Firestore] Manager ${kakaoUserId} registered to store ${storeId}`);
+    if (!storeDoc.exists()) {
+      throw new Error('상점 정보를 서버에서 찾을 수 없습니다.');
     }
+
+    const data = storeDoc.data() as Store;
+    const ownerId = data.ownerKakaoId != null ? String(data.ownerKakaoId).trim() : '';
+    const existingNormalized = Array.isArray(data.managerKakaoIds)
+      ? data.managerKakaoIds.map((id) => String(id).trim()).filter(Boolean)
+      : [];
+    const managerUpdates = ownerId && !existingNormalized.includes(ownerId)
+      ? [ownerId, cleanId]
+      : [cleanId];
+
+    await updateDoc(storeRef, {
+      managerKakaoIds: arrayUnion(...managerUpdates),
+      ...(ownerId ? {} : { ownerKakaoId: cleanId }),
+      ...(nickname && !data.ownerKakaoNickname ? { ownerKakaoNickname: nickname } : {}),
+    });
+
+    // Dual persist authorized store ID on the user's own document so future logins recognize them immediately
+    const userRef = doc(db, 'users', cleanId);
+    await setDoc(
+      userRef,
+      {
+        id: cleanId,
+        ...(nickname ? { nickname } : {}),
+        storeIds: arrayUnion(storeId),
+        lastLoginAt: new Date().toISOString(),
+      },
+      { merge: true }
+    );
+
+    console.log(`[Firestore] Manager ${cleanId} registered to store ${storeId}`);
   } catch (error) {
     console.error(`[Firestore] Error adding manager to store ${storeId}:`, error);
     throw error;

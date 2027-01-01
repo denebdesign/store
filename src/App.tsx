@@ -11,8 +11,49 @@ import { BossKakaoLoginView } from './components/BossKakaoLoginView';
 import { NewStoreOnboardingModal } from './components/NewStoreOnboardingModal';
 import { InviteCodeAuthModal } from './components/InviteCodeAuthModal';
 import { KakaoUser } from './services/kakaoService';
-import { saveUserProfileToFirestore } from './services/firestoreService';
+import {
+  saveUserProfileToFirestore,
+  getAllStoresFromFirestore,
+  getUserProfileFromFirestore,
+  addManagerToStoreInFirestore,
+} from './services/firestoreService';
 import { Store } from './types';
+
+function normalizeKakaoId(id: unknown): string {
+  return id != null ? String(id).trim() : '';
+}
+
+function getLocalVerifiedStoreIds(kakaoId: string): string[] {
+  try {
+    const raw = localStorage.getItem(`boss_verified_stores_${kakaoId}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.map((id) => String(id).trim()).filter(Boolean) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalVerifiedStoreId(kakaoId: string, storeId: string) {
+  try {
+    const existing = getLocalVerifiedStoreIds(kakaoId);
+    if (!existing.includes(storeId)) {
+      localStorage.setItem(`boss_verified_stores_${kakaoId}`, JSON.stringify([...existing, storeId]));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function isUserAuthorizedForStore(store: Store, kakaoId: string, authorizedStoreIds: string[]): boolean {
+  const cleanId = normalizeKakaoId(kakaoId);
+  if (!cleanId) return false;
+  const ownerId = normalizeKakaoId(store.ownerKakaoId);
+  const managerIds = Array.isArray(store.managerKakaoIds)
+    ? store.managerKakaoIds.map((id) => normalizeKakaoId(id)).filter(Boolean)
+    : [];
+  return ownerId === cleanId || managerIds.includes(cleanId) || authorizedStoreIds.includes(store.id);
+}
 
 function AppContent() {
   const {
@@ -52,42 +93,71 @@ function AppContent() {
     return null;
   });
 
-  const handleLoginSuccess = (user?: KakaoUser) => {
+  const handleLoginSuccess = async (user?: KakaoUser) => {
     if (user) {
-      setKakaoUser(user);
+      const cleanUserId = normalizeKakaoId(user.id);
+      const normalizedUser: KakaoUser = { ...user, id: cleanUserId };
+
+      setKakaoUser(normalizedUser);
       try {
-        localStorage.setItem('boss_kakao_user', JSON.stringify(user));
+        localStorage.setItem('boss_kakao_user', JSON.stringify(normalizedUser));
       } catch (e) {
         console.error(e);
       }
 
-      // Save user profile directly to Firestore
-      saveUserProfileToFirestore(user).catch(console.error);
+      // Fetch authoritative store list + user's own authorized store list from Firestore in parallel
+      const [remoteStores, userProfile] = await Promise.all([
+        getAllStoresFromFirestore(),
+        getUserProfileFromFirestore(cleanUserId),
+      ]);
 
-      // Check if user is already an authorized manager or owner of the current store or any store
-      const storeToCheck = currentStore || stores[0];
+      // Save/refresh user profile (preserves existing storeIds)
+      saveUserProfileToFirestore(normalizedUser).catch(console.error);
+
+      const mergedStores = remoteStores.length > 0 ? remoteStores : stores;
+      const remoteStoreIds = Array.isArray(userProfile?.storeIds)
+        ? userProfile!.storeIds!.map((id) => String(id).trim()).filter(Boolean)
+        : [];
+      const localVerifiedIds = getLocalVerifiedStoreIds(cleanUserId);
+      const authorizedStoreIds = Array.from(new Set([...remoteStoreIds, ...localVerifiedIds]));
+
+      const targetId = currentStore?.id;
+      const storeToCheck =
+        (targetId ? mergedStores.find((s) => s.id === targetId) : undefined) ||
+        currentStore ||
+        mergedStores[0];
+
       const isAuthorizedInCurrent =
-        storeToCheck &&
-        (storeToCheck.ownerKakaoId === user.id ||
-          (storeToCheck.managerKakaoIds && storeToCheck.managerKakaoIds.includes(user.id)));
+        storeToCheck && isUserAuthorizedForStore(storeToCheck, cleanUserId, authorizedStoreIds);
 
-      // Check if user is manager in any other store
-      const userOwnedOrManagedStore = stores.find(
-        (s) => s.ownerKakaoId === user.id || (s.managerKakaoIds && s.managerKakaoIds.includes(user.id))
+      const userOwnedOrManagedStore = mergedStores.find((s) =>
+        isUserAuthorizedForStore(s, cleanUserId, authorizedStoreIds)
       );
 
-      if (isAuthorizedInCurrent) {
-        // User is already recognized as manager in this store! Directly grant access
+      if (isAuthorizedInCurrent && storeToCheck) {
+        saveLocalVerifiedStoreId(cleanUserId, storeToCheck.id);
+        // Self-heal dual persistence if either side was missing
+        const managerList = Array.isArray(storeToCheck.managerKakaoIds)
+          ? storeToCheck.managerKakaoIds.map((id) => normalizeKakaoId(id))
+          : [];
+        if (!managerList.includes(cleanUserId) || !remoteStoreIds.includes(storeToCheck.id)) {
+          addManagerToStoreInFirestore(storeToCheck.id, cleanUserId, normalizedUser.nickname).catch(console.error);
+        }
         setIsBossAuthenticated(true);
         localStorage.setItem('boss_auth_session', 'true');
       } else if (userOwnedOrManagedStore) {
-        // User already has another store they manage
+        saveLocalVerifiedStoreId(cleanUserId, userOwnedOrManagedStore.id);
+        const managerList = Array.isArray(userOwnedOrManagedStore.managerKakaoIds)
+          ? userOwnedOrManagedStore.managerKakaoIds.map((id) => normalizeKakaoId(id))
+          : [];
+        if (!managerList.includes(cleanUserId) || !remoteStoreIds.includes(userOwnedOrManagedStore.id)) {
+          addManagerToStoreInFirestore(userOwnedOrManagedStore.id, cleanUserId, normalizedUser.nickname).catch(console.error);
+        }
         setCurrentStoreId(userOwnedOrManagedStore.id);
         setIsBossAuthenticated(true);
         localStorage.setItem('boss_auth_session', 'true');
       } else {
-        // User is NOT yet in managerKakaoIds for this store!
-        // Show Invite Code modal to verify if they are indeed the boss/authorized staff
+        // Truly not registered yet in any store -> ask for security code once
         setPendingStore(storeToCheck);
         setIsInviteModalOpen(true);
       }
@@ -101,11 +171,9 @@ function AppContent() {
   // Called when the user enters the correct inviteCode in the modal
   const handleInviteCodeVerified = async () => {
     if (pendingStore && kakaoUser) {
-      try {
-        await registerManagerToStore(pendingStore.id, kakaoUser.id, kakaoUser.nickname);
-      } catch (e) {
-        console.error('Failed to register manager:', e);
-      }
+      const cleanUserId = normalizeKakaoId(kakaoUser.id);
+      await registerManagerToStore(pendingStore.id, cleanUserId, kakaoUser.nickname);
+      saveLocalVerifiedStoreId(cleanUserId, pendingStore.id);
       setCurrentStoreId(pendingStore.id);
     }
     setIsInviteModalOpen(false);

@@ -7,7 +7,7 @@ import { loginWithKakao, KakaoUser, initKakaoSDK } from '../services/kakaoServic
 import { TARGET_CUSTOM_DOMAIN, FIREBASE_HOSTING_DOMAIN } from '../utils/domain';
 
 interface BossKakaoLoginViewProps {
-  onSuccess: (user?: KakaoUser) => void;
+  onSuccess: (user?: KakaoUser) => void | Promise<void>;
   onOpenNewStoreModal?: (user?: KakaoUser) => void;
   onGoCustomerOrder?: () => void;
 }
@@ -35,10 +35,10 @@ export const BossKakaoLoginView: React.FC<BossKakaoLoginViewProps> = ({
 
     // Call synchronously inside click handler so iOS Safari/Chrome allow popup
     loginWithKakao()
-      .then((result) => {
+      .then(async (result) => {
         if (result.success && result.user) {
+          await Promise.resolve(onSuccess(result.user));
           setIsLoading(false);
-          onSuccess(result.user);
         } else {
           setIsLoading(false);
           setLoginError(result.error || '카카오 로그인을 완료할 수 없습니다.');
