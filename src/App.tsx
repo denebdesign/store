@@ -151,11 +151,12 @@ function AppContent() {
         const preferredAuth = preferredStoreId
           ? authorizedStores.find((s) => s.id === preferredStoreId)
           : undefined;
-        const latestApprovedReq = userRequests.find(
-          (r) => r.status === 'approved' && authorizedStores.some((s) => s.id === r.storeId)
-        );
+        const latestApprovedReq = userRequests.find((r) => {
+          const targetId = r.createdStoreId || r.storeId;
+          return r.status === 'approved' && authorizedStores.some((s) => s.id === targetId);
+        });
         const latestApprovedStore = latestApprovedReq
-          ? authorizedStores.find((s) => s.id === latestApprovedReq.storeId)
+          ? authorizedStores.find((s) => s.id === (latestApprovedReq.createdStoreId || latestApprovedReq.storeId))
           : undefined;
 
         const targetStore = preferredAuth || latestApprovedStore || authorizedStores[0];

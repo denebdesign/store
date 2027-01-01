@@ -26,6 +26,8 @@ import {
   revokeManagerFromStoreInFirestore,
   updateStoreMaxManagersInFirestore,
   getStoreManagerIds,
+  isNewStoreRequest,
+  createStoreForOwnerInFirestore,
 } from '../services/firestoreService';
 
 interface SuperAdminViewProps {
@@ -57,6 +59,11 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
   const [tab, setTab] = useState<'pending' | 'stores' | 'history'>('pending');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [showCreateStore, setShowCreateStore] = useState(false);
+  const [newStoreName, setNewStoreName] = useState('');
+  const [newOwnerName, setNewOwnerName] = useState('');
+  const [newOwnerPhone, setNewOwnerPhone] = useState('');
+  const [newOwnerKakaoId, setNewOwnerKakaoId] = useState('');
 
   const authorized = isSuperAdmin(kakaoUser?.id);
 
@@ -102,12 +109,44 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
   const historyRequests = requests.filter((r) => r.status !== 'pending');
 
   const handleApprove = async (req: AccessRequest) => {
+    const isNew = isNewStoreRequest(req);
     setBusyId(req.id);
     try {
       await approveAccessRequestInFirestore(req, kakaoUser.id);
-      showNotice('ok', `${req.requesterName} (${req.requesterPhone}) 계정을 승인했습니다.`);
+      if (isNew) {
+        showNotice('ok', `독립 농장 '${req.storeName}'을 생성하고 ${req.requesterName}님을 대표로 승인했습니다.`);
+      } else {
+        showNotice('ok', `'${req.storeName}' 합류 요청을 승인했습니다. (${req.requesterName})`);
+      }
     } catch (err: any) {
       showNotice('err', err?.message || '승인 처리 중 오류가 발생했습니다.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleCreateStoreDirectly = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newStoreName.trim()) {
+      showNotice('err', '새 농장 이름을 입력해주세요.');
+      return;
+    }
+    setBusyId('create_store');
+    try {
+      const created = await createStoreForOwnerInFirestore({
+        storeName: newStoreName.trim(),
+        ownerName: newOwnerName.trim(),
+        ownerPhone: newOwnerPhone.trim(),
+        ownerKakaoId: newOwnerKakaoId.trim(),
+      });
+      setNewStoreName('');
+      setNewOwnerName('');
+      setNewOwnerPhone('');
+      setNewOwnerKakaoId('');
+      setShowCreateStore(false);
+      showNotice('ok', `새 독립 농장 '${created.name}'을 생성했습니다.`);
+    } catch (err: any) {
+      showNotice('err', err?.message || '새 농장 생성 중 오류가 발생했습니다.');
     } finally {
       setBusyId(null);
     }
@@ -240,62 +279,89 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                 현재 대기 중인 승인 요청이 없습니다.
               </div>
             ) : (
-              pendingRequests.map((req) => (
-                <div
-                  key={req.id}
-                  className="bg-white rounded-2xl border border-stone-200 p-4 space-y-3 shadow-xs"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-sm font-black text-stone-900">{req.requesterName}</span>
-                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-full border bg-amber-100 text-amber-800 border-amber-200">
-                          승인 대기
-                        </span>
-                      </div>
-                      <div className="text-xs text-stone-600 mt-1 flex items-center gap-2 flex-wrap">
-                        <a
-                          href={`tel:${req.requesterPhone.replace(/[^0-9]/g, '')}`}
-                          className="inline-flex items-center gap-1 font-mono font-bold text-stone-900 underline"
-                        >
-                          <Phone className="w-3 h-3" />
-                          {req.requesterPhone}
-                        </a>
-                        <span className="text-stone-400">·</span>
-                        <span className="font-semibold">{req.storeName}</span>
-                      </div>
-                      <div className="text-[11px] text-stone-500 mt-1 font-mono">
-                        카카오: {req.kakaoNickname} ({req.kakaoUserId})
-                      </div>
-                      <div className="text-[10.5px] text-stone-400 mt-0.5 flex items-center gap-1">
-                        <Clock className="w-3 h-3" />
-                        {new Date(req.updatedAt).toLocaleString('ko-KR')}
+              pendingRequests.map((req) => {
+                const isNew = isNewStoreRequest(req);
+                const targetStore = !isNew ? stores.find((s) => s.id === req.storeId) : undefined;
+                const currentCount = targetStore ? getStoreManagerIds(targetStore).length : 0;
+                const maxCount = targetStore?.maxManagers ?? DEFAULT_MAX_MANAGERS;
+
+                return (
+                  <div
+                    key={req.id}
+                    className={`bg-white rounded-2xl p-4 space-y-3 shadow-xs border-2 ${
+                      isNew ? 'border-blue-200' : 'border-stone-200'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span
+                            className={`text-[11px] font-black px-2 py-0.5 rounded-full border ${
+                              isNew
+                                ? 'bg-blue-100 text-blue-800 border-blue-200'
+                                : 'bg-stone-100 text-stone-700 border-stone-300'
+                            }`}
+                          >
+                            {isNew ? '신규 농장' : '기존 합류'}
+                          </span>
+                          <span className="text-sm font-black text-stone-900">{req.requesterName}</span>
+                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full border bg-amber-100 text-amber-800 border-amber-200">
+                            대기
+                          </span>
+                        </div>
+                        <div className="text-xs text-stone-600 mt-1.5 flex items-center gap-2 flex-wrap">
+                          <a
+                            href={`tel:${req.requesterPhone.replace(/[^0-9]/g, '')}`}
+                            className="inline-flex items-center gap-1 font-mono font-bold text-stone-900 underline"
+                          >
+                            <Phone className="w-3 h-3" />
+                            {req.requesterPhone}
+                          </a>
+                          <span className="text-stone-400">·</span>
+                          <span className="font-bold text-stone-900">
+                            {isNew ? `희망: ${req.storeName}` : `${req.storeName} (${currentCount}/${maxCount}명)`}
+                          </span>
+                        </div>
+                        <p className={`text-[11px] mt-1 font-medium ${isNew ? 'text-blue-700' : 'text-stone-500'}`}>
+                          {isNew
+                            ? '승인 시 기존 농장과 분리된 새 독립 농장이 생성됩니다.'
+                            : '승인 시 위 기존 농장의 공동 관리자로 추가됩니다.'}
+                        </p>
+                        <div className="text-[11px] text-stone-500 mt-1 font-mono">
+                          카카오: {req.kakaoNickname} ({req.kakaoUserId})
+                        </div>
+                        <div className="text-[10.5px] text-stone-400 mt-0.5 flex items-center gap-1">
+                          <Clock className="w-3 h-3" />
+                          {new Date(req.updatedAt).toLocaleString('ko-KR')}
+                        </div>
                       </div>
                     </div>
-                  </div>
 
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      disabled={busyId === req.id}
-                      onClick={() => handleApprove(req)}
-                      className="py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black rounded-xl transition flex items-center justify-center gap-1 disabled:opacity-50"
-                    >
-                      <Check className="w-4 h-4" />
-                      <span>승인</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busyId === req.id}
-                      onClick={() => handleReject(req)}
-                      className="py-2.5 bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-bold rounded-xl transition flex items-center justify-center gap-1 disabled:opacity-50"
-                    >
-                      <X className="w-4 h-4" />
-                      <span>거절</span>
-                    </button>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        disabled={busyId === req.id}
+                        onClick={() => handleApprove(req)}
+                        className={`py-2.5 text-white text-xs font-black rounded-xl transition flex items-center justify-center gap-1 disabled:opacity-50 ${
+                          isNew ? 'bg-blue-600 hover:bg-blue-700' : 'bg-emerald-600 hover:bg-emerald-700'
+                        }`}
+                      >
+                        <Check className="w-4 h-4 shrink-0" />
+                        <span className="whitespace-nowrap">{isNew ? '새 농장 생성·승인' : '합류 승인'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyId === req.id}
+                        onClick={() => handleReject(req)}
+                        className="py-2.5 bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-bold rounded-xl transition flex items-center justify-center gap-1 disabled:opacity-50"
+                      >
+                        <X className="w-4 h-4" />
+                        <span>거절</span>
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))
+                );
+              })
             )}
           </section>
         )}
@@ -303,6 +369,62 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
         {/* TAB 2: STORES & MANAGERS */}
         {tab === 'stores' && (
           <section className="space-y-3">
+            <button
+              type="button"
+              onClick={() => setShowCreateStore((v) => !v)}
+              className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 text-white text-xs font-black rounded-2xl flex items-center justify-center gap-1.5 shadow-xs transition"
+            >
+              <Plus className="w-4 h-4" />
+              <span>{showCreateStore ? '새 농장 추가 닫기' : '새 독립 농장 직접 추가'}</span>
+            </button>
+
+            {showCreateStore && (
+              <form
+                onSubmit={handleCreateStoreDirectly}
+                className="bg-white rounded-2xl border-2 border-blue-200 p-4 space-y-2.5 shadow-xs text-xs"
+              >
+                <p className="font-black text-stone-900">새 독립 농장 생성 (기존 농장과 완전 분리)</p>
+                <input
+                  type="text"
+                  value={newStoreName}
+                  onChange={(e) => setNewStoreName(e.target.value)}
+                  placeholder="농장 이름 * (예: 한라산 감귤농장)"
+                  required
+                  className="w-full px-3 py-2 bg-stone-50 border border-stone-300 rounded-xl font-bold"
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={newOwnerName}
+                    onChange={(e) => setNewOwnerName(e.target.value)}
+                    placeholder="대표자 성함"
+                    className="w-full px-3 py-2 bg-stone-50 border border-stone-300 rounded-xl font-semibold"
+                  />
+                  <input
+                    type="tel"
+                    value={newOwnerPhone}
+                    onChange={(e) => setNewOwnerPhone(e.target.value)}
+                    placeholder="대표자 전화번호"
+                    className="w-full px-3 py-2 bg-stone-50 border border-stone-300 rounded-xl font-mono"
+                  />
+                </div>
+                <input
+                  type="text"
+                  value={newOwnerKakaoId}
+                  onChange={(e) => setNewOwnerKakaoId(e.target.value)}
+                  placeholder="대표자 카카오 숫자 ID (선택 · 나중에 승인 가능)"
+                  className="w-full px-3 py-2 bg-stone-50 border border-stone-300 rounded-xl font-mono"
+                />
+                <button
+                  type="submit"
+                  disabled={busyId === 'create_store'}
+                  className="w-full py-2.5 bg-stone-900 hover:bg-black text-white font-black rounded-xl disabled:opacity-50"
+                >
+                  {busyId === 'create_store' ? '생성 중...' : '독립 농장 생성하기'}
+                </button>
+              </form>
+            )}
+
             {stores.map((store) => {
               const managerIds = getStoreManagerIds(store);
               const maxManagers = store.maxManagers ?? DEFAULT_MAX_MANAGERS;
@@ -405,30 +527,42 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                 처리된 승인 이력이 없습니다.
               </div>
             ) : (
-              historyRequests.map((req) => (
-                <div
-                  key={req.id}
-                  className="bg-white rounded-2xl border border-stone-200 p-3.5 flex items-center justify-between gap-2 text-xs"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-bold text-stone-900">{req.requesterName}</span>
-                      <span className="font-mono text-stone-500">{req.requesterPhone}</span>
-                    </div>
-                    <div className="text-[11px] text-stone-500 mt-0.5 truncate">
-                      {req.storeName} · ID {req.kakaoUserId} ·{' '}
-                      {new Date(req.updatedAt).toLocaleString('ko-KR')}
-                    </div>
-                  </div>
-                  <span
-                    className={`text-[11px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${
-                      STATUS_STYLE[req.status]
-                    }`}
+              historyRequests.map((req) => {
+                const isNew = isNewStoreRequest(req);
+                return (
+                  <div
+                    key={req.id}
+                    className="bg-white rounded-2xl border border-stone-200 p-3.5 flex items-center justify-between gap-2 text-xs"
                   >
-                    {STATUS_LABEL[req.status]}
-                  </span>
-                </div>
-              ))
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span
+                          className={`text-[10px] font-black px-1.5 py-0.5 rounded-full border ${
+                            isNew
+                              ? 'bg-blue-50 text-blue-700 border-blue-200'
+                              : 'bg-stone-100 text-stone-600 border-stone-200'
+                          }`}
+                        >
+                          {isNew ? '신규 농장' : '기존 합류'}
+                        </span>
+                        <span className="font-bold text-stone-900">{req.requesterName}</span>
+                        <span className="font-mono text-stone-500">{req.requesterPhone}</span>
+                      </div>
+                      <div className="text-[11px] text-stone-500 mt-0.5 truncate">
+                        {req.storeName} · ID {req.kakaoUserId} ·{' '}
+                        {new Date(req.updatedAt).toLocaleString('ko-KR')}
+                      </div>
+                    </div>
+                    <span
+                      className={`text-[11px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${
+                        STATUS_STYLE[req.status]
+                      }`}
+                    >
+                      {STATUS_LABEL[req.status]}
+                    </span>
+                  </div>
+                );
+              })
             )}
           </section>
         )}

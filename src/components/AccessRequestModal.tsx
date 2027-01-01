@@ -9,15 +9,20 @@ import {
   ShoppingBag,
   X,
   XCircle,
+  Store as StoreIcon,
+  Users,
 } from 'lucide-react';
 import { KakaoUser } from '../services/kakaoService';
-import { AccessRequest, Store } from '../types';
+import { AccessRequest, AccessRequestType, Store } from '../types';
 import {
   formatKoreanPhone,
   isValidKoreanPhone,
   normalizeKakaoId,
 } from '../constants/admin';
-import { submitAccessRequestInFirestore } from '../services/firestoreService';
+import {
+  submitAccessRequestInFirestore,
+  isNewStoreRequest,
+} from '../services/firestoreService';
 
 interface AccessRequestModalProps {
   isOpen: boolean;
@@ -42,6 +47,9 @@ export const AccessRequestModal: React.FC<AccessRequestModalProps> = ({
   onRefreshStatus,
   onGoCustomerView,
 }) => {
+  // Default strictly to 'new_store' so brand-new customers never accidentally request access to someone else's farm
+  const [requestType, setRequestType] = useState<AccessRequestType>('new_store');
+  const [newStoreName, setNewStoreName] = useState<string>('');
   const [selectedStoreId, setSelectedStoreId] = useState<string>(defaultStore?.id || stores[0]?.id || '');
   const [requesterName, setRequesterName] = useState<string>(kakaoUser?.nickname || '');
   const [requesterPhone, setRequesterPhone] = useState<string>('');
@@ -70,22 +78,32 @@ export const AccessRequestModal: React.FC<AccessRequestModalProps> = ({
       setErrorMsg(null);
       setInfoMsg(null);
       setForceResubmitForm(false);
+      if (existingRequest) {
+        setRequestType(isNewStoreRequest(existingRequest) ? 'new_store' : 'join_store');
+      } else {
+        setRequestType('new_store');
+      }
     }
-  }, [isOpen]);
+  }, [isOpen, existingRequest]);
 
   if (!isOpen || !kakaoUser) return null;
 
   const targetStore = stores.find((s) => s.id === selectedStoreId) || defaultStore || stores[0];
   const currentStatus = !forceResubmitForm ? existingRequest?.status : undefined;
   const cleanKakaoId = normalizeKakaoId(kakaoUser.id);
+  const existingIsNewStore = existingRequest ? isNewStoreRequest(existingRequest) : true;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
     setInfoMsg(null);
 
-    if (!targetStore) {
-      setErrorMsg('승인 요청할 상점을 선택해주세요.');
+    if (requestType === 'new_store' && !newStoreName.trim()) {
+      setErrorMsg('개설할 농장(상점) 이름을 입력해주세요.');
+      return;
+    }
+    if (requestType === 'join_store' && !targetStore) {
+      setErrorMsg('합류할 기존 농장을 선택해주세요.');
       return;
     }
     if (!requesterName.trim()) {
@@ -100,18 +118,23 @@ export const AccessRequestModal: React.FC<AccessRequestModalProps> = ({
     setIsSubmitting(true);
     try {
       const created = await submitAccessRequestInFirestore({
-        storeId: targetStore.id,
-        storeName: targetStore.name,
+        requestType,
+        storeId: requestType === 'new_store' ? 'new' : targetStore!.id,
+        storeName: requestType === 'new_store' ? newStoreName.trim() : targetStore!.name,
         kakaoUserId: cleanKakaoId,
         kakaoNickname: kakaoUser.nickname,
         kakaoProfileImage: kakaoUser.profileImage,
         requesterName: requesterName.trim(),
         requesterPhone: formatKoreanPhone(requesterPhone),
-        role: 'staff',
+        role: requestType === 'new_store' ? 'owner' : 'staff',
       });
       setForceResubmitForm(false);
       onRequestSubmitted(created);
-      setInfoMsg('승인 요청이 정상 접수되었습니다.');
+      setInfoMsg(
+        requestType === 'new_store'
+          ? '신규 농장 개설 요청이 접수되었습니다. 승인 후 독립된 내 농장이 생성됩니다.'
+          : '기존 농장 합류 요청이 접수되었습니다.'
+      );
     } catch (err: any) {
       setErrorMsg(err?.message || '승인 요청 접수 중 오류가 발생했습니다. 잠시 후 다시 시도해주세요.');
     } finally {
@@ -134,9 +157,9 @@ export const AccessRequestModal: React.FC<AccessRequestModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-900/70 backdrop-blur-xs animate-in fade-in duration-150">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-stone-900/70 backdrop-blur-xs animate-in fade-in duration-150 overflow-y-auto">
       <div
-        className="w-full max-w-md bg-white rounded-3xl border border-stone-200 shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200"
+        className="w-full max-w-md bg-white rounded-3xl border border-stone-200 shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200 my-auto"
         id="access-request-modal"
       >
         {/* Header */}
@@ -162,10 +185,10 @@ export const AccessRequestModal: React.FC<AccessRequestModalProps> = ({
               ? '승인 요청이 거절되었습니다'
               : currentStatus === 'revoked'
               ? '관리자 권한이 해제되었습니다'
-              : '관리자 승인 요청'}
+              : '농장 개설 · 합류 승인 요청'}
           </h3>
           <p className="text-xs text-stone-300 mt-0.5">
-            보안코드 공유를 막기 위해 승인된 카카오 계정만 접속할 수 있습니다.
+            신규 농장은 완전히 분리된 독립 공간으로 개설됩니다.
           </p>
         </div>
 
@@ -212,14 +235,27 @@ export const AccessRequestModal: React.FC<AccessRequestModalProps> = ({
           {currentStatus === 'pending' && existingRequest && (
             <div className="space-y-3">
               <div className="p-4 bg-amber-50 border border-amber-200 rounded-2xl space-y-2 text-xs text-stone-700">
-                <div className="flex items-center gap-1.5 font-black text-amber-900">
-                  <Clock className="w-4 h-4 text-amber-600" />
-                  <span>승인 확인 중</span>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 font-black text-amber-900">
+                    <Clock className="w-4 h-4 text-amber-600" />
+                    <span>승인 확인 중</span>
+                  </div>
+                  <span
+                    className={`text-[10px] font-black px-2 py-0.5 rounded-full border whitespace-nowrap ${
+                      existingIsNewStore
+                        ? 'bg-blue-100 text-blue-800 border-blue-200'
+                        : 'bg-stone-100 text-stone-700 border-stone-300'
+                    }`}
+                  >
+                    {existingIsNewStore ? '신규 농장 개설' : '기존 농장 합류'}
+                  </span>
                 </div>
                 <div className="space-y-1 pt-1 border-t border-amber-200/70">
-                  <div className="flex justify-between">
-                    <span className="text-stone-500">요청 상점</span>
-                    <span className="font-bold text-stone-900">{existingRequest.storeName}</span>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-stone-500 shrink-0">
+                      {existingIsNewStore ? '희망 농장명' : '요청 농장'}
+                    </span>
+                    <span className="font-bold text-stone-900 truncate">{existingRequest.storeName}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-stone-500">신청자</span>
@@ -231,7 +267,9 @@ export const AccessRequestModal: React.FC<AccessRequestModalProps> = ({
                   </div>
                 </div>
                 <p className="text-[11px] text-amber-800 leading-relaxed pt-1">
-                  운영자 또는 대표 사장님이 승인하면 이후부터는 카카오 로그인만으로 바로 접속됩니다.
+                  {existingIsNewStore
+                    ? '운영자가 승인하면 기존 농장과 완전히 분리된 새 농장이 열립니다.'
+                    : '운영자 또는 해당 농장 대표 사장님이 승인하면 바로 접속됩니다.'}
                 </p>
               </div>
 
@@ -251,7 +289,7 @@ export const AccessRequestModal: React.FC<AccessRequestModalProps> = ({
                 onClick={() => setForceResubmitForm(true)}
                 className="w-full py-2 text-xs font-semibold text-stone-500 hover:text-stone-800 underline"
               >
-                상점 또는 전화번호 다시 입력하기
+                요청 구분 또는 정보 다시 입력하기
               </button>
             </div>
           )}
@@ -261,15 +299,15 @@ export const AccessRequestModal: React.FC<AccessRequestModalProps> = ({
             <div className="space-y-3">
               <div className="p-4 bg-rose-50 border border-rose-200 rounded-2xl space-y-1.5 text-xs text-rose-900">
                 <div className="flex items-center gap-1.5 font-black">
-                  <XCircle className="w-4 h-4 text-rose-600" />
+                  <XCircle className="w-4 h-4 text-rose-600 shrink-0" />
                   <span>
                     {currentStatus === 'rejected'
-                      ? `${existingRequest.storeName} 승인 요청이 거절되었습니다.`
+                      ? `${existingRequest.storeName} 요청이 거절되었습니다.`
                       : `${existingRequest.storeName} 관리자 권한이 해제되었습니다.`}
                   </span>
                 </div>
                 <p className="text-[11px] text-rose-700 leading-relaxed">
-                  이용 권한이 필요하시면 대표 사장님이나 서비스 운영자에게 문의하신 뒤 다시 요청해주세요.
+                  이용이 필요하시면 운영자 또는 대표 사장님께 문의하신 뒤 아래 버튼으로 다시 요청해주세요.
                 </p>
               </div>
 
@@ -286,10 +324,65 @@ export const AccessRequestModal: React.FC<AccessRequestModalProps> = ({
           {/* REQUEST FORM */}
           {!currentStatus && (
             <form onSubmit={handleSubmit} className="space-y-3">
-              {stores.length > 1 && (
+              {/* Two unmistakable request types */}
+              <div className="grid grid-cols-2 gap-1.5 bg-stone-100 p-1 rounded-xl border border-stone-200">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRequestType('new_store');
+                    setErrorMsg(null);
+                  }}
+                  className={`py-2 px-2 rounded-lg text-[11px] sm:text-xs font-black flex items-center justify-center gap-1 transition whitespace-nowrap ${
+                    requestType === 'new_store'
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : 'text-stone-600 hover:bg-white/70'
+                  }`}
+                >
+                  <StoreIcon className="w-3.5 h-3.5 shrink-0" />
+                  <span>신규 농장 개설</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRequestType('join_store');
+                    setErrorMsg(null);
+                  }}
+                  className={`py-2 px-2 rounded-lg text-[11px] sm:text-xs font-black flex items-center justify-center gap-1 transition whitespace-nowrap ${
+                    requestType === 'join_store'
+                      ? 'bg-stone-900 text-white shadow-xs'
+                      : 'text-stone-600 hover:bg-white/70'
+                  }`}
+                >
+                  <Users className="w-3.5 h-3.5 shrink-0" />
+                  <span>기존 농장 합류</span>
+                </button>
+              </div>
+
+              {requestType === 'new_store' ? (
                 <div>
                   <label className="block text-xs font-bold text-stone-700 mb-1">
-                    접속 요청할 상점
+                    개설할 농장(상점) 이름 <span className="text-orange-600">*</span>
+                  </label>
+                  <div className="relative">
+                    <StoreIcon className="w-4 h-4 text-blue-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={newStoreName}
+                      onChange={(e) => setNewStoreName(e.target.value)}
+                      placeholder="예: 한라산 감귤농장"
+                      required
+                      className="w-full pl-9 pr-3 py-2.5 bg-blue-50/40 border border-blue-300 rounded-xl text-sm font-bold text-stone-900 focus:bg-white focus:ring-2 focus:ring-blue-600"
+                      id="access-request-new-store-input"
+                    />
+                  </div>
+                  <p className="text-[11px] text-blue-700 mt-1">
+                    승인되면 기존 농장과 완전히 분리된 본인 전용 주문서가 새로 생성됩니다.
+                  </p>
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-xs font-bold text-stone-700 mb-1">
+                    합류할 기존 농장 (가족 · 직원용) <span className="text-orange-600">*</span>
                   </label>
                   <select
                     value={selectedStoreId}
@@ -302,6 +395,9 @@ export const AccessRequestModal: React.FC<AccessRequestModalProps> = ({
                       </option>
                     ))}
                   </select>
+                  <p className="text-[11px] text-stone-500 mt-1">
+                    선택한 농장의 상품과 주문내역을 대표 사장님과 함께 관리합니다.
+                  </p>
                 </div>
               )}
 
@@ -340,19 +436,26 @@ export const AccessRequestModal: React.FC<AccessRequestModalProps> = ({
                     id="access-request-phone-input"
                   />
                 </div>
-                <p className="text-[11px] text-stone-500 mt-1">
-                  전화번호는 신청자 본인 확인용이며, 실제 입장은 운영자·대표 사장님 승인 후 열립니다.
-                </p>
               </div>
 
               <button
                 type="submit"
                 disabled={isSubmitting}
-                className="w-full py-3 bg-stone-900 hover:bg-black active:scale-[0.99] text-white font-black text-sm rounded-xl transition flex items-center justify-center gap-2 disabled:opacity-60"
+                className={`w-full py-3 text-white font-black text-sm rounded-xl transition flex items-center justify-center gap-2 disabled:opacity-60 ${
+                  requestType === 'new_store'
+                    ? 'bg-blue-600 hover:bg-blue-700'
+                    : 'bg-stone-900 hover:bg-black'
+                }`}
                 id="submit-access-request-btn"
               >
-                <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                <span>{isSubmitting ? '요청 접수 중...' : '승인 요청 보내기'}</span>
+                <ShieldCheck className="w-4 h-4" />
+                <span>
+                  {isSubmitting
+                    ? '요청 접수 중...'
+                    : requestType === 'new_store'
+                    ? '신규 농장 개설 요청 보내기'
+                    : '기존 농장 합류 요청 보내기'}
+                </span>
               </button>
             </form>
           )}

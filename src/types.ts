@@ -82,11 +82,14 @@ export interface UserProfile {
 }
 
 export type AccessRequestStatus = 'pending' | 'approved' | 'rejected' | 'revoked';
+export type AccessRequestType = 'new_store' | 'join_store';
 
 export interface AccessRequest {
-  id: string; // `${storeId}_${kakaoUserId}`
-  storeId: string;
-  storeName: string;
+  id: string; // `new_${kakaoUserId}` for new_store, `${storeId}_${kakaoUserId}` for join_store
+  requestType?: AccessRequestType;
+  storeId: string; // 'new' for new_store, existing store ID for join_store
+  storeName: string; // Requested farm name (new_store) or target farm name (join_store)
+  createdStoreId?: string; // Populated once a new_store request is approved
   kakaoUserId: string;
   kakaoNickname: string;
   kakaoProfileImage?: string;

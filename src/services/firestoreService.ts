@@ -14,8 +14,84 @@ import {
   arrayRemove,
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
-import { Store, Order, PreviousOrderProfile, UserProfile, AccessRequest } from '../types';
+import { Store, Order, PreviousOrderProfile, UserProfile, AccessRequest, AccessRequestType } from '../types';
 import { DEFAULT_MAX_MANAGERS, isSuperAdmin, normalizeKakaoId } from '../constants/admin';
+
+/**
+ * Reliable classifier distinguishing a brand-new paying farm request from joining an existing farm.
+ */
+export function isNewStoreRequest(req: Pick<AccessRequest, 'requestType' | 'role' | 'storeId'>): boolean {
+  return req.requestType === 'new_store' || req.role === 'owner' || req.storeId === 'new';
+}
+
+function buildIsolatedStoreDoc(params: {
+  storeName: string;
+  ownerName: string;
+  ownerPhone: string;
+  ownerKakaoId?: string;
+  ownerKakaoNickname?: string;
+  maxManagers?: number;
+}): Store {
+  const cleanName = params.storeName.trim() || `${params.ownerName.trim() || '신규'} 농장`;
+  const slugBase = cleanName
+    .toLowerCase()
+    .replace(/[^a-z0-9가-힣]/g, '')
+    .slice(0, 10);
+  const randomSuffix = Math.random().toString(36).substring(2, 6);
+  const storeId = `store-${Date.now()}`;
+  const cleanOwnerId = normalizeKakaoId(params.ownerKakaoId);
+
+  return {
+    id: storeId,
+    slug: slugBase ? `${slugBase}-${randomSuffix}` : `store-${Date.now().toString().slice(-6)}`,
+    name: cleanName,
+    shortName: cleanName.slice(0, 12),
+    category: 'farm',
+    intro: '산지에서 바로 수확해 신선하게 보내드립니다.',
+    notice: '',
+    emoji: '',
+    isOrderActive: true,
+    orderDeadline: '매일 오후 5:00 마감 (익일 순차발송)',
+    bankName: '농협',
+    bankAccount: '',
+    bankHolder: params.ownerName.trim() || '',
+    ownerPhone: params.ownerPhone.trim(),
+    ownerKakaoId: cleanOwnerId || '',
+    ownerKakaoNickname: params.ownerKakaoNickname || params.ownerName.trim() || '',
+    managerKakaoIds: cleanOwnerId ? [cleanOwnerId] : [],
+    maxManagers: params.maxManagers ?? DEFAULT_MAX_MANAGERS,
+    products: [],
+  };
+}
+
+/**
+ * Operator helper to create a brand-new completely isolated farm directly from /admin
+ */
+export async function createStoreForOwnerInFirestore(params: {
+  storeName: string;
+  ownerName: string;
+  ownerPhone: string;
+  ownerKakaoId?: string;
+  maxManagers?: number;
+}): Promise<Store> {
+  const newStore = buildIsolatedStoreDoc(params);
+  await saveStoreToFirestore(newStore);
+
+  const cleanOwnerId = normalizeKakaoId(params.ownerKakaoId);
+  if (cleanOwnerId && !cleanOwnerId.startsWith('kakao_')) {
+    await setDoc(
+      doc(db, 'users', cleanOwnerId),
+      {
+        id: cleanOwnerId,
+        nickname: params.ownerName.trim() || '사장님',
+        storeIds: arrayUnion(newStore.id),
+        lastLoginAt: new Date().toISOString(),
+      },
+      { merge: true }
+    );
+  }
+  return newStore;
+}
 
 /**
  * Normalizes phone numbers (removes hyphens, spaces) for consistent lookups
@@ -451,10 +527,12 @@ export function getStoreManagerIds(store: Store): string[] {
 }
 
 /**
- * Submits or resubmits a phone-based approval request for a specific store & Kakao user.
- * Deterministic doc ID prevents duplicate pending spam per (storeId, kakaoUserId).
+ * Submits or resubmits a phone-based approval request.
+ * - 'new_store': requests creating a brand-new isolated store (storeId = 'new', doc ID = new_${kakaoUserId})
+ * - 'join_store': requests joining an existing store as family/staff (doc ID = ${storeId}_${kakaoUserId})
  */
 export async function submitAccessRequestInFirestore(params: {
+  requestType?: AccessRequestType;
   storeId: string;
   storeName: string;
   kakaoUserId: string;
@@ -465,24 +543,34 @@ export async function submitAccessRequestInFirestore(params: {
   role?: 'owner' | 'staff';
 }): Promise<AccessRequest> {
   const cleanId = normalizeKakaoId(params.kakaoUserId);
-  if (!params.storeId || !cleanId || cleanId.startsWith('kakao_')) {
-    throw new Error('유효한 카카오 계정 또는 상점 정보가 없습니다.');
+  if (!cleanId || cleanId.startsWith('kakao_')) {
+    throw new Error('유효한 카카오 계정 정보가 없습니다.');
   }
 
-  const reqId = `${params.storeId}_${cleanId}`;
+  const resolvedType: AccessRequestType =
+    params.requestType || (params.role === 'owner' || params.storeId === 'new' ? 'new_store' : 'join_store');
+
+  if (resolvedType === 'join_store' && (!params.storeId || params.storeId === 'new')) {
+    throw new Error('합류할 기존 농장을 선택해주세요.');
+  }
+
+  const targetStoreId = resolvedType === 'new_store' ? 'new' : params.storeId;
+  const targetRole: 'owner' | 'staff' = resolvedType === 'new_store' ? 'owner' : 'staff';
+  const reqId = `${targetStoreId}_${cleanId}`;
   const now = new Date().toISOString();
   const reqRef = doc(db, 'accessRequests', reqId);
 
   const requestData: AccessRequest = {
     id: reqId,
-    storeId: params.storeId,
-    storeName: params.storeName,
+    requestType: resolvedType,
+    storeId: targetStoreId,
+    storeName: params.storeName.trim(),
     kakaoUserId: cleanId,
     kakaoNickname: params.kakaoNickname || '사용자',
     kakaoProfileImage: params.kakaoProfileImage || '',
     requesterName: params.requesterName.trim(),
     requesterPhone: params.requesterPhone.trim(),
-    role: params.role || 'staff',
+    role: targetRole,
     status: 'pending',
     createdAt: now,
     updatedAt: now,
@@ -538,18 +626,62 @@ export function subscribeToAccessRequests(
 }
 
 /**
- * Approves an access request while enforcing the store's paid-plan manager seat limit.
+ * Approves an access request:
+ * - 'new_store': creates a brand-new completely isolated store owned solely by the requester
+ * - 'join_store': adds requester to the existing store's managerKakaoIds while enforcing seat limit
  */
 export async function approveAccessRequestInFirestore(
   request: AccessRequest,
   approverKakaoId: string
-): Promise<void> {
+): Promise<{ createdStoreId?: string }> {
   const cleanApprover = normalizeKakaoId(approverKakaoId);
   const cleanTarget = normalizeKakaoId(request.kakaoUserId);
   if (!cleanApprover || !cleanTarget) {
     throw new Error('승인 처리할 계정 정보가 올바르지 않습니다.');
   }
 
+  const now = new Date().toISOString();
+
+  // Case 1: Brand-new independent farm request (MUST be super-admin in UI)
+  if (isNewStoreRequest(request)) {
+    if (!isSuperAdmin(cleanApprover)) {
+      throw new Error('신규 농장 개설 승인은 서비스 운영자만 처리할 수 있습니다.');
+    }
+
+    const newStore = buildIsolatedStoreDoc({
+      storeName: request.storeName || `${request.requesterName} 농장`,
+      ownerName: request.requesterName,
+      ownerPhone: request.requesterPhone,
+      ownerKakaoId: cleanTarget,
+      ownerKakaoNickname: request.kakaoNickname || request.requesterName,
+      maxManagers: DEFAULT_MAX_MANAGERS,
+    });
+
+    await saveStoreToFirestore(newStore);
+
+    await setDoc(
+      doc(db, 'users', cleanTarget),
+      {
+        id: cleanTarget,
+        nickname: request.kakaoNickname || request.requesterName,
+        storeIds: arrayUnion(newStore.id),
+        lastLoginAt: now,
+      },
+      { merge: true }
+    );
+
+    await updateDoc(doc(db, 'accessRequests', request.id), {
+      status: 'approved',
+      createdStoreId: newStore.id,
+      resolvedByKakaoId: cleanApprover,
+      resolvedAt: now,
+      updatedAt: now,
+    });
+
+    return { createdStoreId: newStore.id };
+  }
+
+  // Case 2: Joining an existing farm as family/staff
   const storeRef = doc(db, 'stores', request.storeId);
   const storeDoc = await getDoc(storeRef);
   if (!storeDoc.exists()) {
@@ -566,13 +698,14 @@ export async function approveAccessRequestInFirestore(
 
   await addManagerToStoreInFirestore(request.storeId, cleanTarget, request.kakaoNickname);
 
-  const now = new Date().toISOString();
   await updateDoc(doc(db, 'accessRequests', request.id), {
     status: 'approved',
     resolvedByKakaoId: cleanApprover,
     resolvedAt: now,
     updatedAt: now,
   });
+
+  return {};
 }
 
 /**
