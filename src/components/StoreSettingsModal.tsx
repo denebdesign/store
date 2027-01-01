@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Store, Product, AccessRequest } from '../types';
 import { KakaoUser } from '../services/kakaoService';
-import { DEFAULT_MAX_MANAGERS, normalizeKakaoId } from '../constants/admin';
+import { DEFAULT_MAX_MANAGERS, isSuperAdmin, normalizeKakaoId } from '../constants/admin';
 import {
   subscribeToAccessRequests,
   approveAccessRequestInFirestore,
@@ -45,13 +45,20 @@ export const StoreSettingsModal: React.FC<StoreSettingsModalProps> = ({
   const [storeRequests, setStoreRequests] = useState<AccessRequest[]>([]);
   const [approvalBusyId, setApprovalBusyId] = useState<string | null>(null);
 
+  const myKakaoId = normalizeKakaoId(kakaoUser?.id);
+  const ownerId = normalizeKakaoId(currentStore.ownerKakaoId);
+  const canManageApprovals = isSuperAdmin(myKakaoId) || (Boolean(ownerId) && myKakaoId === ownerId);
+
   useEffect(() => {
-    if (!isOpen || !currentStore.id) return;
+    if (!isOpen || !currentStore.id || !canManageApprovals) {
+      setStoreRequests([]);
+      return;
+    }
     const unsubscribe = subscribeToAccessRequests((list) => {
       setStoreRequests(list);
     }, currentStore.id);
     return () => unsubscribe();
-  }, [isOpen, currentStore.id]);
+  }, [isOpen, currentStore.id, canManageApprovals]);
 
   // New product form
   const [newProdName, setNewProdName] = useState('');
@@ -317,11 +324,10 @@ export const StoreSettingsModal: React.FC<StoreSettingsModalProps> = ({
               </div>
             </div>
 
-            {/* Staff / Family Approval Management (replaces shared security code) */}
+            {/* Staff / Family Approval Management (strictly visible only to store owner or super admin) */}
+            {canManageApprovals && (
             <div className="pt-2 border-t border-stone-200 space-y-2.5">
               {(() => {
-                const myKakaoId = normalizeKakaoId(kakaoUser?.id);
-                const ownerId = normalizeKakaoId(currentStore.ownerKakaoId);
                 const managerIds = getStoreManagerIds(currentStore);
                 const maxManagers = currentStore.maxManagers ?? DEFAULT_MAX_MANAGERS;
                 const pendingReqs = storeRequests.filter((r) => r.status === 'pending');
@@ -474,6 +480,7 @@ export const StoreSettingsModal: React.FC<StoreSettingsModalProps> = ({
                 );
               })()}
             </div>
+            )}
 
             <button
               type="submit"
