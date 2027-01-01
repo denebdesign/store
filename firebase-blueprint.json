@@ -23,6 +23,7 @@
         "ownerKakaoNickname": { "type": "string", "description": "사장님 카카오 닉네임" },
         "managerKakaoIds": { "type": "array", "description": "승인된 관리자 카카오 ID 목록" },
         "maxManagers": { "type": "number", "description": "상점당 최대 허용 관리자 인원수" },
+        "inviteCode": { "type": "string", "description": "가족/직원 초대 링크 및 검색용 6자리 코드 (승인 절차는 필수)" },
         "products": {
           "type": "array",
           "description": "판매 상품 목록"

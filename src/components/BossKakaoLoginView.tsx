@@ -11,6 +11,7 @@ interface BossKakaoLoginViewProps {
   onOpenNewStoreModal?: (user?: KakaoUser) => void;
   onGoCustomerOrder?: () => void;
   onOpenDemo?: () => void;
+  inviteCode?: string;
 }
 
 export const BossKakaoLoginView: React.FC<BossKakaoLoginViewProps> = ({
@@ -18,6 +19,7 @@ export const BossKakaoLoginView: React.FC<BossKakaoLoginViewProps> = ({
   onOpenNewStoreModal,
   onGoCustomerOrder,
   onOpenDemo,
+  inviteCode,
 }) => {
   const [isLoading, setIsLoading] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
@@ -126,6 +128,11 @@ export const BossKakaoLoginView: React.FC<BossKakaoLoginViewProps> = ({
 
           {/* Official Kakao Login Button */}
           <div className="space-y-2 pt-0.5">
+            {inviteCode && (
+              <div className="px-3 py-2 bg-blue-50 border border-blue-200 rounded-xl text-[11px] font-bold text-blue-800 text-center">
+                초대 코드 <span className="font-mono font-black">{inviteCode}</span>로 접속했습니다 · 로그인 후 합류 요청을 보내세요
+              </div>
+            )}
             <button
               type="button"
               onClick={handleKakaoLogin}

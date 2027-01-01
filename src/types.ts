@@ -55,7 +55,7 @@ export interface Store {
   ownerKakaoNickname?: string;
   managerKakaoIds?: string[]; // List of Kakao User IDs authorized as boss/admin
   maxManagers?: number; // Paid plan limit for authorized admin accounts per store (default 2)
-  inviteCode?: string; // Legacy field kept for backward compatibility only (not used for auth)
+  inviteCode?: string; // 6-char code used for invite links & lookup (still requires approval)
   adminPin?: string; // Legacy field
   products: Product[];
 }

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   ShieldCheck,
   Clock,
@@ -11,10 +11,14 @@ import {
   XCircle,
   Store as StoreIcon,
   Users,
+  Search,
+  CheckCircle2,
+  Link2,
 } from 'lucide-react';
 import { KakaoUser } from '../services/kakaoService';
 import { AccessRequest, AccessRequestType, Store } from '../types';
 import {
+  DEFAULT_MAX_MANAGERS,
   formatKoreanPhone,
   isValidKoreanPhone,
   normalizeKakaoId,
@@ -22,14 +26,17 @@ import {
 import {
   submitAccessRequestInFirestore,
   isNewStoreRequest,
+  findStoresByInviteCodeOrPhoneInFirestore,
+  getStoreManagerIds,
+  normalizeInviteCode,
 } from '../services/firestoreService';
 
 interface AccessRequestModalProps {
   isOpen: boolean;
   onClose: () => void;
   kakaoUser: KakaoUser | null;
-  stores: Store[];
   defaultStore: Store | null;
+  initialInviteCode?: string;
   existingRequest: AccessRequest | null;
   onRequestSubmitted: (req: AccessRequest) => void;
   onRefreshStatus: () => Promise<void>;
@@ -40,17 +47,21 @@ export const AccessRequestModal: React.FC<AccessRequestModalProps> = ({
   isOpen,
   onClose,
   kakaoUser,
-  stores,
   defaultStore,
+  initialInviteCode,
   existingRequest,
   onRequestSubmitted,
   onRefreshStatus,
   onGoCustomerView,
 }) => {
-  // Default strictly to 'new_store' so brand-new customers never accidentally request access to someone else's farm
   const [requestType, setRequestType] = useState<AccessRequestType>('new_store');
   const [newStoreName, setNewStoreName] = useState<string>('');
-  const [selectedStoreId, setSelectedStoreId] = useState<string>(defaultStore?.id || stores[0]?.id || '');
+  const [lookupInput, setLookupInput] = useState<string>('');
+  const [isLookingUp, setIsLookingUp] = useState<boolean>(false);
+  const [lookupError, setLookupError] = useState<string | null>(null);
+  const [matchedStores, setMatchedStores] = useState<Store[]>([]);
+  const [selectedStore, setSelectedStore] = useState<Store | null>(null);
+
   const [requesterName, setRequesterName] = useState<string>(kakaoUser?.nickname || '');
   const [requesterPhone, setRequesterPhone] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -59,13 +70,34 @@ export const AccessRequestModal: React.FC<AccessRequestModalProps> = ({
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [forceResubmitForm, setForceResubmitForm] = useState(false);
 
-  useEffect(() => {
-    if (defaultStore?.id) {
-      setSelectedStoreId(defaultStore.id);
-    } else if (stores[0]?.id) {
-      setSelectedStoreId(stores[0].id);
+  const runStoreLookup = useCallback(async (rawQuery: string) => {
+    const trimmed = rawQuery.trim();
+    if (!trimmed) {
+      setLookupError('초대 코드(6자리) 또는 대표 사장님 휴대폰 번호를 입력해주세요.');
+      return;
     }
-  }, [defaultStore?.id, stores]);
+
+    setLookupError(null);
+    setErrorMsg(null);
+    setIsLookingUp(true);
+    try {
+      const results = await findStoresByInviteCodeOrPhoneInFirestore(trimmed);
+      if (results.length === 0) {
+        setMatchedStores([]);
+        setSelectedStore(null);
+        setLookupError('일치하는 농장을 찾지 못했습니다. 초대 코드(6자리)나 대표 번호를 다시 확인해주세요.');
+      } else {
+        setMatchedStores(results);
+        setSelectedStore(results.length === 1 ? results[0] : null);
+      }
+    } catch {
+      setMatchedStores([]);
+      setSelectedStore(null);
+      setLookupError('농장 조회 중 오류가 발생했습니다. 잠시 후 다시 시도해주세요.');
+    } finally {
+      setIsLookingUp(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (kakaoUser?.nickname && !requesterName) {
@@ -74,24 +106,48 @@ export const AccessRequestModal: React.FC<AccessRequestModalProps> = ({
   }, [kakaoUser?.nickname, requesterName]);
 
   useEffect(() => {
-    if (isOpen) {
-      setErrorMsg(null);
-      setInfoMsg(null);
-      setForceResubmitForm(false);
-      if (existingRequest) {
-        setRequestType(isNewStoreRequest(existingRequest) ? 'new_store' : 'join_store');
-      } else {
-        setRequestType('new_store');
-      }
+    if (!isOpen) return;
+
+    setErrorMsg(null);
+    setInfoMsg(null);
+    setLookupError(null);
+    setForceResubmitForm(false);
+
+    const cleanInvite = normalizeInviteCode(initialInviteCode);
+    if (cleanInvite) {
+      setRequestType('join_store');
+      setLookupInput(cleanInvite);
+      runStoreLookup(cleanInvite);
+      return;
     }
-  }, [isOpen, existingRequest]);
+
+    if (existingRequest) {
+      const existingIsNew = isNewStoreRequest(existingRequest);
+      setRequestType(existingIsNew ? 'new_store' : 'join_store');
+      if (!existingIsNew && defaultStore && defaultStore.id === existingRequest.storeId) {
+        setMatchedStores([defaultStore]);
+        setSelectedStore(defaultStore);
+      } else {
+        setMatchedStores([]);
+        setSelectedStore(null);
+      }
+    } else {
+      setRequestType('new_store');
+      setMatchedStores([]);
+      setSelectedStore(null);
+      setLookupInput('');
+    }
+  }, [isOpen, existingRequest, initialInviteCode, defaultStore, runStoreLookup]);
 
   if (!isOpen || !kakaoUser) return null;
 
-  const targetStore = stores.find((s) => s.id === selectedStoreId) || defaultStore || stores[0];
   const currentStatus = !forceResubmitForm ? existingRequest?.status : undefined;
   const cleanKakaoId = normalizeKakaoId(kakaoUser.id);
   const existingIsNewStore = existingRequest ? isNewStoreRequest(existingRequest) : true;
+
+  const selectedCount = selectedStore ? getStoreManagerIds(selectedStore).length : 0;
+  const selectedMax = selectedStore?.maxManagers ?? DEFAULT_MAX_MANAGERS;
+  const isSelectedStoreFull = Boolean(selectedStore && selectedCount >= selectedMax);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -102,9 +158,15 @@ export const AccessRequestModal: React.FC<AccessRequestModalProps> = ({
       setErrorMsg('개설할 농장(상점) 이름을 입력해주세요.');
       return;
     }
-    if (requestType === 'join_store' && !targetStore) {
-      setErrorMsg('합류할 기존 농장을 선택해주세요.');
-      return;
+    if (requestType === 'join_store') {
+      if (!selectedStore) {
+        setErrorMsg('먼저 초대 코드 또는 대표 휴대폰 번호로 합류할 농장을 찾아 선택해주세요.');
+        return;
+      }
+      if (isSelectedStoreFull) {
+        setErrorMsg(`선택한 농장의 관리자 허용 인원(${selectedMax}명)이 가득 찼습니다. 대표 사장님께 문의해주세요.`);
+        return;
+      }
     }
     if (!requesterName.trim()) {
       setErrorMsg('신청자 이름(성함)을 입력해주세요.');
@@ -119,8 +181,8 @@ export const AccessRequestModal: React.FC<AccessRequestModalProps> = ({
     try {
       const created = await submitAccessRequestInFirestore({
         requestType,
-        storeId: requestType === 'new_store' ? 'new' : targetStore!.id,
-        storeName: requestType === 'new_store' ? newStoreName.trim() : targetStore!.name,
+        storeId: requestType === 'new_store' ? 'new' : selectedStore!.id,
+        storeName: requestType === 'new_store' ? newStoreName.trim() : selectedStore!.name,
         kakaoUserId: cleanKakaoId,
         kakaoNickname: kakaoUser.nickname,
         kakaoProfileImage: kakaoUser.profileImage,
@@ -154,6 +216,13 @@ export const AccessRequestModal: React.FC<AccessRequestModalProps> = ({
     } finally {
       setIsRefreshing(false);
     }
+  };
+
+  const handleResetLookup = () => {
+    setMatchedStores([]);
+    setSelectedStore(null);
+    setLookupError(null);
+    setLookupInput('');
   };
 
   return (
@@ -380,24 +449,123 @@ export const AccessRequestModal: React.FC<AccessRequestModalProps> = ({
                   </p>
                 </div>
               ) : (
-                <div>
-                  <label className="block text-xs font-bold text-stone-700 mb-1">
-                    합류할 기존 농장 (가족 · 직원용) <span className="text-orange-600">*</span>
+                <div className="space-y-2">
+                  <label className="block text-xs font-bold text-stone-700">
+                    합류할 농장 찾기 (가족 · 직원용) <span className="text-orange-600">*</span>
                   </label>
-                  <select
-                    value={selectedStoreId}
-                    onChange={(e) => setSelectedStoreId(e.target.value)}
-                    className="w-full px-3 py-2.5 bg-stone-50 border border-stone-300 rounded-xl text-sm font-bold text-stone-900 focus:bg-white focus:ring-2 focus:ring-stone-900"
-                  >
-                    {stores.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name}
-                      </option>
-                    ))}
-                  </select>
-                  <p className="text-[11px] text-stone-500 mt-1">
-                    선택한 농장의 상품과 주문내역을 대표 사장님과 함께 관리합니다.
-                  </p>
+
+                  {/* No global store dropdown: find ONLY by exact invite code or owner phone */}
+                  {!selectedStore ? (
+                    <div className="space-y-2">
+                      {initialInviteCode && isLookingUp && (
+                        <div className="p-2.5 bg-blue-50 border border-blue-200 rounded-xl text-[11px] font-semibold text-blue-800 flex items-center gap-1.5">
+                          <Link2 className="w-3.5 h-3.5 shrink-0" />
+                          <span>초대 링크의 농장을 확인하고 있습니다...</span>
+                        </div>
+                      )}
+
+                      <div className="flex gap-1.5">
+                        <div className="relative flex-1 min-w-0">
+                          <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                          <input
+                            type="text"
+                            value={lookupInput}
+                            onChange={(e) => {
+                              setLookupInput(e.target.value);
+                              setLookupError(null);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                runStoreLookup(lookupInput);
+                              }
+                            }}
+                            placeholder="초대 코드 6자리 또는 대표 번호"
+                            className="w-full pl-9 pr-3 py-2.5 bg-stone-50 border border-stone-300 rounded-xl text-xs sm:text-sm font-mono font-bold text-stone-900 focus:bg-white focus:ring-2 focus:ring-stone-900"
+                            id="access-request-invite-input"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => runStoreLookup(lookupInput)}
+                          disabled={isLookingUp}
+                          className="px-3.5 py-2.5 bg-stone-900 hover:bg-black text-white text-xs font-black rounded-xl shrink-0 transition disabled:opacity-50 whitespace-nowrap"
+                          id="access-request-lookup-btn"
+                        >
+                          {isLookingUp ? '조회중' : '찾기'}
+                        </button>
+                      </div>
+
+                      {lookupError && (
+                        <p className="text-[11px] text-rose-600 font-semibold leading-snug">
+                          {lookupError}
+                        </p>
+                      )}
+
+                      {/* Only if multiple stores share the exact same owner phone */}
+                      {matchedStores.length > 1 && (
+                        <div className="space-y-1.5 pt-1">
+                          <p className="text-[11px] font-bold text-stone-600">
+                            일치하는 농장이 {matchedStores.length}곳 있습니다. 합류할 곳을 선택해주세요.
+                          </p>
+                          {matchedStores.map((s) => {
+                            const count = getStoreManagerIds(s).length;
+                            const max = s.maxManagers ?? DEFAULT_MAX_MANAGERS;
+                            return (
+                              <button
+                                key={s.id}
+                                type="button"
+                                onClick={() => setSelectedStore(s)}
+                                className="w-full px-3 py-2.5 bg-white hover:bg-stone-50 border border-stone-300 rounded-xl text-left flex items-center justify-between gap-2 text-xs transition"
+                              >
+                                <span className="font-black text-stone-900 truncate">{s.name}</span>
+                                <span className="text-[11px] font-bold text-stone-500 shrink-0">
+                                  {count}/{max}명
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      <p className="text-[11px] text-stone-500 leading-relaxed">
+                        대표 사장님께 받은 <b>초대 링크</b>로 접속하거나 <b>초대 코드(6자리)</b>·<b>대표 휴대폰 번호</b>를 입력하면 해당 농장만 안전하게 조회됩니다.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl space-y-1.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-start gap-2 min-w-0">
+                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                          <div className="min-w-0">
+                            <p className="text-xs font-black text-stone-900 truncate">
+                              {selectedStore.name}
+                            </p>
+                            <p className="text-[11px] text-emerald-800 font-semibold">
+                              현재 관리자 {selectedCount}/{selectedMax}명
+                              {isSelectedStoreFull ? ' (인원 마감)' : ''}
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleResetLookup}
+                          className="text-[11px] font-bold text-stone-500 hover:text-stone-900 underline shrink-0"
+                        >
+                          다시 찾기
+                        </button>
+                      </div>
+                      {isSelectedStoreFull ? (
+                        <p className="text-[11px] text-rose-700 font-semibold">
+                          허용 인원이 가득 찼습니다. 대표 사장님께 문의해주세요.
+                        </p>
+                      ) : (
+                        <p className="text-[11px] text-stone-600">
+                          이 농장의 대표 사장님 또는 운영자가 승인하면 함께 관리할 수 있습니다.
+                        </p>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -440,8 +608,8 @@ export const AccessRequestModal: React.FC<AccessRequestModalProps> = ({
 
               <button
                 type="submit"
-                disabled={isSubmitting}
-                className={`w-full py-3 text-white font-black text-sm rounded-xl transition flex items-center justify-center gap-2 disabled:opacity-60 ${
+                disabled={isSubmitting || (requestType === 'join_store' && (!selectedStore || isSelectedStoreFull))}
+                className={`w-full py-3 text-white font-black text-sm rounded-xl transition flex items-center justify-center gap-2 disabled:opacity-50 ${
                   requestType === 'new_store'
                     ? 'bg-blue-600 hover:bg-blue-700'
                     : 'bg-stone-900 hover:bg-black'

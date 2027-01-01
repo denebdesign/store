@@ -24,6 +24,106 @@ export function isNewStoreRequest(req: Pick<AccessRequest, 'requestType' | 'role
   return req.requestType === 'new_store' || req.role === 'owner' || req.storeId === 'new';
 }
 
+const INVITE_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+/**
+ * Generates a readable 6-character uppercase invite code (no 0/O/1/I confusion)
+ */
+export function generateInviteCode(): string {
+  let code = '';
+  for (let i = 0; i < 6; i += 1) {
+    const idx = Math.floor(Math.random() * INVITE_CODE_CHARS.length);
+    code += INVITE_CODE_CHARS[idx];
+  }
+  return code;
+}
+
+export function normalizeInviteCode(raw?: string): string {
+  return String(raw || '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 12);
+}
+
+/**
+ * Ensures a store has a persistent 6-char inviteCode and returns it.
+ */
+export async function ensureStoreInviteCodeInFirestore(
+  storeId: string,
+  existingCode?: string
+): Promise<string> {
+  const cleanExisting = normalizeInviteCode(existingCode);
+  if (cleanExisting.length >= 6) {
+    return cleanExisting;
+  }
+  const newCode = generateInviteCode();
+  await updateDoc(doc(db, 'stores', storeId), {
+    inviteCode: newCode,
+  });
+  return newCode;
+}
+
+/**
+ * Regenerates a fresh 6-char invite code for a store (invalidates old invite links).
+ */
+export async function regenerateStoreInviteCodeInFirestore(storeId: string): Promise<string> {
+  const newCode = generateInviteCode();
+  await updateDoc(doc(db, 'stores', storeId), {
+    inviteCode: newCode,
+  });
+  return newCode;
+}
+
+/**
+ * Looks up matching store(s) by exact 6-char invite code or exact owner phone number.
+ * Never returns the full list of unrelated stores.
+ */
+export async function findStoresByInviteCodeOrPhoneInFirestore(rawInput: string): Promise<Store[]> {
+  const trimmed = String(rawInput || '').trim();
+  if (!trimmed) return [];
+
+  const filterValid = (list: Store[]) =>
+    list.filter(
+      (s) =>
+        s.id !== 'store-jeju-carrot' &&
+        s.shortName !== '구좌당근' &&
+        !(s.name && s.name.includes('구좌'))
+    );
+
+  const storesCol = collection(db, 'stores');
+  const digits = trimmed.replace(/[^0-9]/g, '');
+  const looksLikePhone = digits.length >= 10 && digits.length <= 11 && /^[0-9\-\s()]+$/.test(trimmed);
+
+  try {
+    if (looksLikePhone) {
+      let formatted = digits;
+      if (digits.length === 11) {
+        formatted = `${digits.slice(0, 3)}-${digits.slice(3, 7)}-${digits.slice(7)}`;
+      } else if (digits.length === 10) {
+        formatted = `${digits.slice(0, 3)}-${digits.slice(3, 6)}-${digits.slice(6)}`;
+      }
+      const candidates = Array.from(new Set([digits, formatted, trimmed]));
+      const q = query(storesCol, where('ownerPhone', 'in', candidates));
+      const snap = await getDocs(q);
+      const matches: Store[] = [];
+      snap.forEach((d) => matches.push(d.data() as Store));
+      return filterValid(matches);
+    }
+
+    const code = normalizeInviteCode(trimmed);
+    if (code.length < 4) return [];
+
+    const q = query(storesCol, where('inviteCode', '==', code));
+    const snap = await getDocs(q);
+    const matches: Store[] = [];
+    snap.forEach((d) => matches.push(d.data() as Store));
+    return filterValid(matches);
+  } catch (error) {
+    console.error('[Firestore] Error looking up store by invite code or phone:', error);
+    throw error;
+  }
+}
+
 function buildIsolatedStoreDoc(params: {
   storeName: string;
   ownerName: string;
@@ -60,6 +160,7 @@ function buildIsolatedStoreDoc(params: {
     ownerKakaoNickname: params.ownerKakaoNickname || params.ownerName.trim() || '',
     managerKakaoIds: cleanOwnerId ? [cleanOwnerId] : [],
     maxManagers: params.maxManagers ?? DEFAULT_MAX_MANAGERS,
+    inviteCode: generateInviteCode(),
     products: [],
   };
 }

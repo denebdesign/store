@@ -19,6 +19,7 @@ import {
   getAllStoresFromFirestore,
   getUserAccessRequestsFromFirestore,
   syncUserStoreIdsMirrorInFirestore,
+  normalizeInviteCode,
 } from './services/firestoreService';
 import { AccessRequest, Store } from './types';
 
@@ -94,6 +95,11 @@ function AppContent() {
   });
   const [pendingStore, setPendingStore] = useState<Store | null>(null);
   const [existingRequest, setExistingRequest] = useState<AccessRequest | null>(null);
+  const [inviteCodeFromUrl, setInviteCodeFromUrl] = useState<string>(() => {
+    if (typeof window === 'undefined') return '';
+    const params = new URLSearchParams(window.location.search);
+    return normalizeInviteCode(params.get('invite') || '');
+  });
 
   const verifyAuthorizationFromServer = useCallback(
     async (user: KakaoUser, preferredStoreId?: string) => {
@@ -306,12 +312,13 @@ function AppContent() {
     setIsSuperAdminOpen(false);
     setExistingRequest(null);
     setPendingStore(null);
+    setInviteCodeFromUrl('');
     localStorage.removeItem('boss_auth_session');
     localStorage.removeItem('boss_kakao_user');
     localStorage.removeItem('jangter_orders_v3');
     setActiveView('boss');
     if (typeof window !== 'undefined') {
-      // Clear ?id= too so the next user logging in on this browser never inherits the previous store
+      // Clear ?id= and ?invite= too so the next user logging in on this browser never inherits the previous store
       window.history.replaceState({}, '', '/');
     }
   };
@@ -393,6 +400,7 @@ function AppContent() {
             }}
             onGoCustomerOrder={() => setIsCustomerPreview(true)}
             onOpenDemo={() => setIsDemoMode(true)}
+            inviteCode={inviteCodeFromUrl || undefined}
           />
         ) : !isSessionVerified || !kakaoUser || !isUserAuthorizedForStore(currentStore, kakaoUser.id) ? (
           <div className="min-h-screen w-full flex flex-col items-center justify-center bg-stone-100 p-6 text-center space-y-3">
@@ -436,8 +444,8 @@ function AppContent() {
           setPendingStore(null);
         }}
         kakaoUser={kakaoUser}
-        stores={stores}
-        defaultStore={pendingStore || currentStore}
+        defaultStore={pendingStore}
+        initialInviteCode={inviteCodeFromUrl || undefined}
         existingRequest={existingRequest}
         onRequestSubmitted={(req) => {
           setExistingRequest(req);

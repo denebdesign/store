@@ -8,8 +8,10 @@ import {
   rejectAccessRequestInFirestore,
   revokeManagerFromStoreInFirestore,
   getStoreManagerIds,
+  ensureStoreInviteCodeInFirestore,
+  regenerateStoreInviteCodeInFirestore,
 } from '../services/firestoreService';
-import { X, Plus, Trash2, Edit2, Check, Store as StoreIcon, CreditCard, Sparkles, CheckCircle2, Copy, ShieldCheck, UserMinus, Users } from 'lucide-react';
+import { X, Plus, Trash2, Edit2, Check, Store as StoreIcon, CreditCard, Sparkles, CheckCircle2, Copy, ShieldCheck, UserMinus, Users, Link2, RefreshCw } from 'lucide-react';
 
 interface StoreSettingsModalProps {
   isOpen: boolean;
@@ -42,6 +44,9 @@ export const StoreSettingsModal: React.FC<StoreSettingsModalProps> = ({
   const [bankHolder, setBankHolder] = useState(currentStore.bankHolder);
   const [ownerPhone, setOwnerPhone] = useState(currentStore.ownerPhone);
   const [copiedKakaoId, setCopiedKakaoId] = useState(false);
+  const [inviteCode, setInviteCode] = useState<string>(currentStore.inviteCode || '');
+  const [copiedInviteLink, setCopiedInviteLink] = useState(false);
+  const [inviteBusy, setInviteBusy] = useState(false);
   const [storeRequests, setStoreRequests] = useState<AccessRequest[]>([]);
   const [approvalBusyId, setApprovalBusyId] = useState<string | null>(null);
 
@@ -85,6 +90,8 @@ export const StoreSettingsModal: React.FC<StoreSettingsModalProps> = ({
     setBankAccount(currentStore.bankAccount);
     setBankHolder(currentStore.bankHolder);
     setOwnerPhone(currentStore.ownerPhone);
+    setInviteCode(currentStore.inviteCode || '');
+    setCopiedInviteLink(false);
     setEditingProdId(null);
     setShowAddForm(false);
     setFeedbackMsg(null);
@@ -98,6 +105,7 @@ export const StoreSettingsModal: React.FC<StoreSettingsModalProps> = ({
     currentStore.bankAccount,
     currentStore.bankHolder,
     currentStore.ownerPhone,
+    currentStore.inviteCode,
   ]);
 
   if (!isOpen) return null;
@@ -387,6 +395,74 @@ export const StoreSettingsModal: React.FC<StoreSettingsModalProps> = ({
                         </button>
                       </div>
                     )}
+
+                    {/* Staff / Family Invite Link & 6-char Code */}
+                    <div className="p-3 bg-white border border-stone-200 rounded-xl space-y-2 text-[11px]">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-stone-800 flex items-center gap-1">
+                          <Link2 className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                          <span>가족·직원 초대 링크</span>
+                        </span>
+                        {inviteCode && (
+                          <span className="font-mono font-black text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-md tracking-wider">
+                            {inviteCode}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={inviteBusy}
+                          onClick={async () => {
+                            setInviteBusy(true);
+                            try {
+                              const code = await ensureStoreInviteCodeInFirestore(currentStore.id, inviteCode);
+                              setInviteCode(code);
+                              const url = `${window.location.origin}/?invite=${code}`;
+                              await navigator.clipboard.writeText(url);
+                              setCopiedInviteLink(true);
+                              showToast('초대 링크가 복사되었습니다. 카톡으로 보내주세요.');
+                              setTimeout(() => setCopiedInviteLink(false), 2500);
+                            } catch (err: any) {
+                              showToast(err?.message || '초대 링크 생성에 실패했습니다.');
+                            } finally {
+                              setInviteBusy(false);
+                            }
+                          }}
+                          className="flex-1 py-1.5 px-2.5 bg-stone-900 hover:bg-black text-white rounded-lg font-bold flex items-center justify-center gap-1 disabled:opacity-50"
+                        >
+                          {copiedInviteLink ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                          <span>{copiedInviteLink ? '링크 복사됨' : inviteCode ? '초대 링크 복사' : '초대 코드 만들고 복사'}</span>
+                        </button>
+                        {inviteCode && (
+                          <button
+                            type="button"
+                            disabled={inviteBusy}
+                            onClick={async () => {
+                              if (!window.confirm('초대 코드를 재발급하면 이전 초대 링크는 사용할 수 없습니다. 계속하시겠습니까?')) return;
+                              setInviteBusy(true);
+                              try {
+                                const nextCode = await regenerateStoreInviteCodeInFirestore(currentStore.id);
+                                setInviteCode(nextCode);
+                                showToast(`새 초대 코드(${nextCode})가 발급되었습니다.`);
+                              } catch (err: any) {
+                                showToast(err?.message || '초대 코드 재발급에 실패했습니다.');
+                              } finally {
+                                setInviteBusy(false);
+                              }
+                            }}
+                            className="py-1.5 px-2 bg-stone-100 hover:bg-stone-200 text-stone-700 border border-stone-200 rounded-lg font-bold flex items-center gap-1 shrink-0 disabled:opacity-50"
+                            title="초대 코드 재발급"
+                          >
+                            <RefreshCw className="w-3 h-3" />
+                            <span>재발급</span>
+                          </button>
+                        )}
+                      </div>
+                      <p className="text-[10.5px] text-stone-500 leading-snug">
+                        링크로 들어온 가족·직원은 우리 농장을 따로 찾지 않아도 바로 합류 요청을 보낼 수 있습니다.
+                      </p>
+                    </div>
 
                     {pendingReqs.length > 0 && (
                       <div className="space-y-2">
