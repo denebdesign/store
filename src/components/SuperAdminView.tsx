@@ -209,11 +209,11 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
         )}
 
         {/* Tabs */}
-        <div className="grid grid-cols-3 gap-1.5 bg-white p-1.5 rounded-2xl border border-stone-200">
+        <div className="grid grid-cols-3 gap-1 sm:gap-1.5 bg-white p-1 sm:p-1.5 rounded-2xl border border-stone-200">
           {(
             [
               { id: 'pending', label: `승인 대기 (${pendingRequests.length})` },
-              { id: 'stores', label: `상점 · 인원 (${stores.length})` },
+              { id: 'stores', label: `상점·인원 (${stores.length})` },
               { id: 'history', label: `처리 이력 (${historyRequests.length})` },
             ] as const
           ).map((item) => (
@@ -221,7 +221,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
               key={item.id}
               type="button"
               onClick={() => setTab(item.id)}
-              className={`py-2 px-2 rounded-xl text-xs font-bold transition ${
+              className={`py-2 px-1 sm:px-2 rounded-xl text-[11px] sm:text-xs font-bold transition whitespace-nowrap ${
                 tab === item.id
                   ? 'bg-stone-900 text-white shadow-xs'
                   : 'text-stone-600 hover:bg-stone-100'

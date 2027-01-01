@@ -109,26 +109,26 @@ ${shortUrl}`;
           <button
             type="button"
             onClick={() => setActiveTab('kakao')}
-            className={`flex-1 py-3 text-sm font-bold flex items-center justify-center gap-1.5 border-b-2 transition ${
+            className={`flex-1 py-2.5 sm:py-3 px-2 text-xs sm:text-sm font-bold flex items-center justify-center gap-1 sm:gap-1.5 border-b-2 transition whitespace-nowrap ${
               activeTab === 'kakao'
                 ? 'border-amber-500 text-stone-900 bg-white'
                 : 'border-transparent text-stone-500 hover:text-stone-800'
             }`}
           >
-            <Sparkles className="w-4 h-4 text-amber-500" />
-            <span>카카오톡 공식 카드</span>
+            <Sparkles className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-500 shrink-0" />
+            <span>카카오톡 카드</span>
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('sms')}
-            className={`flex-1 py-3 text-sm font-bold flex items-center justify-center gap-1.5 border-b-2 transition ${
+            className={`flex-1 py-2.5 sm:py-3 px-2 text-xs sm:text-sm font-bold flex items-center justify-center gap-1 sm:gap-1.5 border-b-2 transition whitespace-nowrap ${
               activeTab === 'sms'
                 ? 'border-amber-500 text-stone-900 bg-white'
                 : 'border-transparent text-stone-500 hover:text-stone-800'
             }`}
           >
-            <Send className="w-4 h-4 text-orange-600" />
-            <span>문자(SMS) 깔끔한 문구</span>
+            <Send className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-orange-600 shrink-0" />
+            <span>문자(SMS) 문구</span>
           </button>
         </div>
 
